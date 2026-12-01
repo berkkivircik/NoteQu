@@ -5,6 +5,7 @@
 
 #include "localization.h"
 #include "menuCmdID.h"
+#include "NoteQuDialogLanguage.h"
 
 namespace NoteQuProductUI {
 struct Labels {
@@ -50,6 +51,15 @@ inline const wchar_t *menuLabel(unsigned long id, const NativeLangSpeaker &langu
 }
 
 inline void applyMenuLabels(HMENU menu, const NativeLangSpeaker &language) {
+    NppXml::NewDocument document;
+    NativeLangSpeaker bundled;
+    const auto &dialogLanguage = noteQuDialogLanguage(language, GetModuleHandleW(nullptr),
+                                                       "NoteQuLink", document, bundled);
+    auto linkLabel = dialogLanguage.getNativeLangMenuString(IDM_EDIT_NOTEQU_LINK, L"Insert or Edit Link...");
+    MENUITEMINFOW linkItem{sizeof(linkItem)};
+    linkItem.fMask = MIIM_STRING;
+    linkItem.dwTypeData = linkLabel.data();
+    SetMenuItemInfoW(menu, IDM_EDIT_NOTEQU_LINK, FALSE, &linkItem);
     for (const auto id : {IDM_ABOUT, IDM_HOMESWEETHOME, IDM_PROJECTPAGE, IDM_NOTEQU_MAIN_TOOLBAR}) {
         MENUITEMINFOW item{sizeof(item)};
         item.fMask = MIIM_STRING;

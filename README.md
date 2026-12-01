@@ -47,6 +47,9 @@ for native features and [compatibility limits](macOS/README.md#compatibility-lim
 The Windows portable edition includes a redesigned toolbar and the following editing features. See the [macOS guide](macOS/README.md) for native workflows and settings.
 
 - Apply fonts, sizes, bold, italic, underline, strikethrough, and colors to text ranges.
+- Select text and press **Ctrl+K** to attach an HTTP or HTTPS link. Ctrl+click
+  opens the address. Right-click the linked text to edit or remove its link.
+  You can reassign **Insert or Edit Link** in **Settings > Shortcut Mapper**.
 - Set the format for text you type next, copy formatting, and create lists.
 - Use line and caret heights that follow the formatting on each line.
 - Reorder and hide menu items with persistent menu customization.
@@ -56,7 +59,9 @@ The Windows portable edition includes a redesigned toolbar and the following edi
 - Use English, Turkish, or Spanish interface translations; syntax highlighting
   support is independent of the interface language.
 
-Formatting is stored separately in `.notex` companion files. Previous portable-release companions and menu settings are migrated without
+Save linked documents as `.notequ` to keep their text, formatting, and link targets in a single file.
+When you add a link to a plain-text file, Save As suggests a new `.notequ` file.
+Ordinary text documents keep their formatting in `.notex` companion files. Previous portable-release companions and menu settings are migrated without
 resetting document formatting or menu preferences.
 The Windows package uses GDI rendering and ships with the NoteQu updater. The upstream Notepad++ updater and optional third-party plugins are excluded from the clean package.
 

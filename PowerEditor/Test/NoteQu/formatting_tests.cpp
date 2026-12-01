@@ -4,7 +4,7 @@
 
 #define NOMINMAX
 #include "NoteQuFormat.h"
-#include "NoteQuSidecar.h"
+#include "NoteQuDocument.h"
 #include "NoteQuToolbarLayout.h"
 #include "MISC/Common/NppConstants.h"
 #include "Scintilla.h"
@@ -31,6 +31,33 @@ void check(bool condition, const char *name) {
   if (!condition)
     throw std::runtime_error(name);
   std::cout << "PASS " << name << std::endl;
+}
+// Capture the native editor into a display-compatible bitmap and check the
+// underline spans exactly the label, leaving both adjacent glyphs untouched.
+bool hasLinkUnderline(HWND editor, int start, int end) {
+  const int left = static_cast<int>(SendMessage(editor, SCI_POINTXFROMPOSITION, 0, start));
+  const int right = static_cast<int>(SendMessage(editor, SCI_POINTXFROMPOSITION, 0, end));
+  const int height = static_cast<int>(SendMessage(editor, SCI_TEXTHEIGHT, 0, 0));
+  RECT bounds{};
+  GetClientRect(editor, &bounds);
+  HDC window = GetDC(editor);
+  HDC dc = CreateCompatibleDC(window);
+  HBITMAP image = CreateCompatibleBitmap(window, bounds.right, bounds.bottom);
+  auto previous = SelectObject(dc, image);
+  SendMessage(editor, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+  const COLORREF blue = RGB(5, 99, 193);
+  bool found = false;
+  for (int y = 0; y < height && !found; ++y) {
+    bool row = right > left && GetPixel(dc, left - 1, y) != blue && GetPixel(dc, right, y) != blue;
+    for (int x = left; row && x < right; ++x)
+      row = GetPixel(dc, x, y) == blue;
+    found = row;
+  }
+  SelectObject(dc, previous);
+  DeleteObject(image);
+  DeleteDC(dc);
+  ReleaseDC(editor, window);
+  return found;
 }
 void testToolbarLayout(const std::filesystem::path &path) {
   using namespace NoteQuToolbar;
@@ -115,6 +142,65 @@ int main() {
     };
     send(SCI_SETCODEPAGE, SC_CP_UTF8);
     send(SCI_SETMODEVENTMASK, NPP_SCINTILLA_MODEVENTMASK);
+    {
+      reset("ab\xc3\xa9" "cdef");
+      const NoteQu::Link link{2, 6, "https://example.test/%2F?q=\xc3\xa9#part"};
+      auto applyLink = [&](const NoteQu::Link &value) {
+        return send(NoteQu::ApplyLink, 0, reinterpret_cast<LPARAM>(&value));
+      };
+      auto linkAt = [&](int pos) {
+        NoteQu::Link result;
+        send(NoteQu::GetLink, pos, reinterpret_cast<LPARAM>(&result));
+        return result;
+      };
+      check(!applyLink({3, 5, link.target}), "partial UTF-8 code point cannot be linked");
+      check(applyLink(link) && send(SCI_GETMODIFY) && text() == "ab\xc3\xa9" "cdef",
+            "link-only action marks the unmodified display text dirty");
+      check(linkAt(2) == link && linkAt(5) == link && linkAt(6).target.empty() &&
+            query(2, 6).value == NoteQu::Format{}, "link leaves the underlying character format intact");
+      check(hasLinkUnderline(editor, 2, 6), "GDI paints a blue underline only beneath the linked label");
+      send(SCI_UNDO);
+      check(!send(NoteQu::HasLinks) && !send(SCI_GETMODIFY), "undo link creation reaches savepoint");
+      send(SCI_REDO);
+      check(linkAt(3) == link, "redo restores exact URL and byte range");
+      send(SCI_INSERTTEXT, 2, reinterpret_cast<LPARAM>("X"));
+      send(SCI_INSERTTEXT, 7, reinterpret_cast<LPARAM>("Y"));
+      check(linkAt(2).target.empty() && linkAt(7).target.empty() &&
+            linkAt(3) == NoteQu::Link{3, 7, link.target}, "text typed at either boundary stays outside");
+      send(SCI_INSERTTEXT, 5, reinterpret_cast<LPARAM>("Z"));
+      check(linkAt(5) == NoteQu::Link{3, 8, link.target}, "typing inside extends the link");
+      send(SCI_DELETERANGE, 1, 4);
+      check(linkAt(1) == NoteQu::Link{1, 4, link.target}, "partial deletion clips and shifts the link");
+      send(SCI_DELETERANGE, 1, 3);
+      check(!send(NoteQu::HasLinks), "deleting the full label removes its target");
+      send(SCI_UNDO);
+      check(linkAt(2) == NoteQu::Link{1, 4, link.target}, "undo label deletion restores target");
+      check(applyLink({1, 4, "https://example.test/edited"}), "edit target without changing label");
+      send(SCI_UNDO);
+      check(linkAt(1).target == link.target, "undo target edit restores exact original URL");
+      check(applyLink({1, 4, {}}) && !send(NoteQu::HasLinks) && !send(SCI_CANREDO),
+            "removing a link creates a new undo branch");
+      send(SCI_UNDO);
+      send(SCI_SETREADONLY, 1);
+      check(!applyLink({1, 4, {}}), "read-only document rejects link edits");
+      send(SCI_SETREADONLY, 0);
+      NoteQu::State linked;
+      send(NoteQu::GetState, 0, reinterpret_cast<LPARAM>(&linked));
+      auto encoded = NoteQu::encode(linked);
+      NoteQu::State parsedLinks;
+      check(NoteQu::decode(encoded, parsedLinks, text().size()) && parsedLinks.links == linked.links,
+            "serialized links preserve UTF-8 targets and byte ranges");
+      check(!NoteQu::decode(encoded.substr(0, encoded.size()-1), parsedLinks, text().size()) &&
+            !NoteQu::decode(encoded, parsedLinks, 1), "invalid link payload and range are rejected");
+      send(SCI_SETSEL, 1, 4);
+      send(SCI_COPY);
+      reset("\xc3\xa9");
+      send(SCI_SETSEL, 2, 2);
+      send(SCI_PASTE);
+      check(linkAt(2) == NoteQu::Link{2, 5, link.target}, "private clipboard preserves link metadata");
+      send(SCI_UNDO);
+      check(text() == "\xc3\xa9" && !send(NoteQu::HasLinks), "undo link paste is one action");
+    }
     reset("alpha beta\r\ngamma");
     NoteQu::Format f;
     f.mask = NoteQu::All;
@@ -189,6 +275,54 @@ int main() {
       stream.close();
       return static_cast<bool>(stream);
     };
+    {
+      const auto path = fixture + L".notequ";
+      const auto exported = fixture + L".export.txt";
+      const NoteQu::Link link{0, 5, "https://example.test/destination"};
+      const int notificationsBefore = formatNotifications;
+      check(send(NoteQu::ApplyLink, 0, reinterpret_cast<LPARAM>(&link)) && formatNotifications > notificationsBefore,
+            "metadata-only link edits notify snapshot tracking");
+      check(NoteQu::saveDocument(editor, path.c_str(), CP_UTF8), "save a self-contained linked document");
+      NoteQu::DocumentContent reopened;
+      check(NoteQu::readDocument(path.c_str(), reopened) && reopened.text == text() &&
+            reopened.metadata.state.links == std::vector<NoteQu::Link>{link} && !reopened.metadata.state.runs.empty() &&
+            !std::filesystem::exists(NoteQu::sidecarPath(path.c_str())), "single file restores visible text, links and ordinary styles");
+      auto original = readBytes(path);
+      HANDLE locked = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+      check(locked != INVALID_HANDLE_VALUE, "hold original linked file open");
+      check(!NoteQu::saveDocument(editor, path.c_str(), CP_UTF8) && readBytes(path) == original,
+            "failed replacement preserves the original document");
+      CloseHandle(locked);
+      check(NoteQu::saveDocument(editor, path.c_str(), CP_UTF8), "replace an existing linked document");
+      check(NoteQu::exportPlainText(editor, exported.c_str(), CP_UTF8) && readBytes(exported) == text() &&
+            !std::filesystem::exists(NoteQu::sidecarPath(exported.c_str())) && send(NoteQu::HasLinks),
+            "plain export writes only visible text and keeps the linked editor intact");
+      check(!NoteQu::writeDocument(path.c_str(), {}, false, NoteQu::DocumentWrite::CreateNew) && readBytes(path) == original,
+            "create-empty never replaces an existing native document");
+      check(NoteQu::saveDocument(editor, exported.c_str(), CP_UTF8, true) && NoteQu::isDocumentSnapshot(exported.c_str()) &&
+            NoteQu::readDocument(exported.c_str(), reopened) && reopened.metadata.state.links.front() == link,
+            "upgraded recovery keeps its existing session filename and restores links");
+      original[16] ^= 1;
+      check(writeBytes(path, original) && !NoteQu::readDocument(path.c_str(), reopened),
+            "document integrity check rejects corrupted text");
+      original.resize(15);
+      check(writeBytes(path, original) && !NoteQu::readDocument(path.c_str(), reopened),
+            "truncated document header rejected");
+      std::string ansi = "caf\xe9!";
+      NoteQu::State mapped;
+      mapped.links = {{3, 4, link.target}};
+      check(NoteQu::convertDocumentText(ansi, mapped, 1252) && ansi == "caf\xc3\xa9!" &&
+            mapped.links[0].start == 3 && mapped.links[0].end == 5,
+            "ANSI conversion preserves multibyte label boundaries");
+      mapped.links[0].start = 4;
+      check(!NoteQu::validDocumentText(ansi, mapped), "reject range splitting a UTF-8 character");
+      mapped.links[0] = {0, 2, link.target};
+      check(!NoteQu::validDocumentText("x\r\ny", mapped), "reject link splitting a CRLF pair");
+      send(SCI_UNDO);
+      check(!send(NoteQu::HasLinks), "restore original test state after document checks");
+      DeleteFileW(path.c_str());
+      DeleteFileW(exported.c_str());
+    }
     auto oldBytes = readBytes(newCompanion);
     check(oldBytes.substr(0, 8) == "NOTEXSC1" && oldBytes.substr(40, 8) == std::string("NOTEX01\0", 8),
           "new companion files use NoteQu signatures");

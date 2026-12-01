@@ -299,6 +299,8 @@ bool DiscardLastCombinedCharacter(std::string_view &text) noexcept;
 class Document : PerLine, public Scintilla::IDocument, public Scintilla::ILoader, public Scintilla::IDocumentEditable {
 public:
     NoteQu::Formatting rich;
+    bool ApplyRichLink(const NoteQu::Link &link);
+    void RecordRichChange(NoteQu::Formatting::Snapshot before);
     bool ApplyRichFormat(const NoteQu::Change& change);
     bool RestoreRichFormat(const NoteQu::Restore& restore);
     void RichChanged();

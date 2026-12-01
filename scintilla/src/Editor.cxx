@@ -4593,6 +4593,12 @@ void Editor::CopySelectionRange(SelectionText *ss, bool allowLineCopy) {
 			auto start=rangesInOrder[0].Start().Position(), end=rangesInOrder[0].End().Position();
 			ss->richSelection.formats=pdoc->rich.state.formats;
 			for(auto r:pdoc->rich.state.runs) {r.start=std::max<NoteQu::Position>(r.start,start);r.end=std::min<NoteQu::Position>(r.end,end);if(r.end>r.start){r.start-=start;r.end-=start;ss->richSelection.runs.push_back(r);}}
+            for (const auto &link : pdoc->rich.state.links) {
+                const auto a = std::max<NoteQu::Position>(start, link.start);
+                const auto b = std::min<NoteQu::Position>(end, link.end);
+                if (a < b)
+                    ss->richSelection.links.push_back({a - start, b - start, link.target});
+            }
 		}
 	}
 }
@@ -6394,6 +6400,25 @@ sptr_t Editor::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
         }
         pendingTypingFormat.reset();
         return pdoc->ApplyRichFormat(*c);
+    }
+    case NoteQu::HasLinks:
+        return !pdoc->rich.state.links.empty();
+    case NoteQu::GetLink:
+    case NoteQu::GetNextLink: {
+        auto *result = reinterpret_cast<NoteQu::Link *>(lParam);
+        if (!result || wParam >= static_cast<uptr_t>(pdoc->Length()))
+            return 0;
+        const auto pos = static_cast<NoteQu::Position>(wParam);
+        const auto *link = static_cast<unsigned>(iMessage) == NoteQu::GetLink ?
+            pdoc->rich.linkAt(pos) : pdoc->rich.nextLink(pos);
+        if (!link)
+            return 0;
+        *result = *link;
+        return 1;
+    }
+    case NoteQu::ApplyLink: {
+        const auto *link = reinterpret_cast<const NoteQu::Link *>(lParam);
+        return link && pdoc->ApplyRichLink(*link);
     }
     case NoteQu::GetState: {
         auto* s=reinterpret_cast<NoteQu::State*>(lParam);if(!s)return 0;*s=pdoc->rich.state;return 1;

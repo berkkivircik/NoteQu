@@ -16,6 +16,7 @@
 
 
 #include "ScintillaEditView.h"
+#include "NoteQuLink.h"
 
 #include <windows.h>
 
@@ -834,6 +835,47 @@ LRESULT CALLBACK ScintillaEditView::ScintillaProc(
 			}
 			break;
 		}
+
+		case WM_LBUTTONDOWN:
+		case WM_LBUTTONDBLCLK:
+		{
+			if (pScint->_isMainEditZone && (wParam & (MK_CONTROL | MK_SHIFT)) == MK_CONTROL &&
+				!(::GetKeyState(VK_MENU) & 0x8000))
+			{
+				const auto pos = pScint->execute(SCI_CHARPOSITIONFROMPOINTCLOSE, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+				if (NoteQuLink::at(*pScint, pos))
+				{
+					::SetFocus(hWnd);
+					pScint->_noteQuLinkPressPosition = pos;
+					pScint->_noteQuLinkPressBuffer = pScint->getCurrentBufferID();
+					::SetCapture(hWnd);
+					return 0;
+				}
+			}
+			break;
+		}
+
+		case WM_LBUTTONUP:
+			if (pScint->_noteQuLinkPressPosition >= 0)
+			{
+				const auto down = pScint->_noteQuLinkPressPosition;
+				const bool sameBuffer = pScint->_noteQuLinkPressBuffer == pScint->getCurrentBufferID();
+				pScint->_noteQuLinkPressPosition = -1;
+				::ReleaseCapture();
+				if (sameBuffer && (wParam & (MK_CONTROL | MK_SHIFT)) == MK_CONTROL && !(::GetKeyState(VK_MENU) & 0x8000))
+				{
+					const auto pos = pScint->execute(SCI_CHARPOSITIONFROMPOINTCLOSE, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+					const auto link = NoteQuLink::at(*pScint, pos);
+					if (link && down >= link->start && down < link->end)
+						NoteQuLink::open(*pScint, *link);
+				}
+				return 0;
+			}
+			break;
+
+		case WM_CAPTURECHANGED:
+			pScint->_noteQuLinkPressPosition = -1;
+			break;
 
 		case WM_RBUTTONDOWN:
 		{

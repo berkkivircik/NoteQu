@@ -211,6 +211,9 @@ Translation note:
 					<Item id="42088" name="Copy All File Paths"/>
 					<Item id="42032" name="&amp;Run a Macro Multiple Times..."/>
 					<Item id="42033" name="Read-Only Attribute in Windows"/>
+					<Item id="49952" name="Insert or Edit Link..."/>
+					<Item id="49953" name="Edit Link..."/>
+					<Item id="49954" name="Remove Link"/>
 					<Item id="42035" name="Single Line Comment"/>
 					<Item id="42036" name="Single Line Uncomment"/>
 					<Item id="42055" name="Remove Empty Lines"/>
@@ -482,6 +485,11 @@ Translation note:
 		</Menu>
 
 		<Dialog>
+			<NoteQuLink title="Insert Link">
+				<Item id="61131" name="Web address"/>
+				<Item id="1" name="OK"/>
+				<Item id="2" name="Cancel"/>
+			</NoteQuLink>
 			<Find title="" titleFind="Find" titleReplace="Replace" titleFindInFiles="Find in Files" titleFindInProjects="Find in Projects" titleMark="Mark">
 				<Item id="1" name="Find Next"/>
 				<Item id="1722" name="Backward direction"/>
@@ -1495,6 +1503,8 @@ Load anyway?"/>
 			</NoteQuFormattingToolbar>
 		</Dialog>
 		<MessageBox>
+			<NoteQuDocumentInvalid title="Open NoteQu document" message="This NoteQu document could not be read. It may be damaged or use an unsupported format."/>
+			<NoteQuExportPlain title="Export Plain Text" message="Save a plain-text copy without embedded links? The linked document will remain open."/>
 			<!-- $INT_REPLACE$ and $STR_REPLACE$ are place holders, don't translate these place holders. -->
 			<ContextMenuXmlEditWarning title="Editing contextMenu" message="Editing contextMenu.xml allows you to modify your Notepad++ popup context menu.
 You have to restart your Notepad++ to take effect after modifying contextMenu.xml."/>
@@ -1763,6 +1773,10 @@ Proceed only if you understand the risks."/>
 			</Menus>
 		</ProjectManager>
 		<MiscStrings>
+			<notequ-link-edit-title value="Edit Link"/>
+			<notequ-link-invalid value="Enter a full http:// or https:// address."/>
+			<notequ-link-selection value="Select text for a new link, or place the caret inside an existing link."/>
+			<notequ-link-open-error value="Windows could not open this link."/>
 			<notequ-toolbar-customize value="Customize Formatting Toolbar"/>
 			<notequ-toolbar-save-error value="Could not save the formatting toolbar settings."/>
 			<notequ-toolbar-font-family value="Font family"/>
@@ -1901,6 +1915,7 @@ The text pasted into this field includes invisible (maybe line-ending) character
 			<find-regex-zero-length-match value="zero length match"/>
 			<session-save-folder-as-workspace value="Save Folder as Workspace"/>
 			<tab-untitled-string value="new "/>
+			<notequ-document-type value="NoteQu document"/>
 			<file-save-assign-type value="&amp;Append extension"/>
 			<close-panel-tip value="Close"/>
 			<IncrementalFind-FSNotFound value="Phrase not found"/>

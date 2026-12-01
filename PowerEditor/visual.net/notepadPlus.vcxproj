@@ -150,6 +150,7 @@
     <ClCompile Include="..\src\Notepad_plus.cpp" />
     <ClCompile Include="..\src\Notepad_plus_Window.cpp" />
     <ClCompile Include="..\src\NppBigSwitch.cpp" />
+    <ClCompile Include="..\src\NoteQuLink.cpp" />
     <ClCompile Include="..\src\NppCommands.cpp" />
     <ClCompile Include="..\src\NppIO.cpp" />
     <ClCompile Include="..\src\NppNotification.cpp" />

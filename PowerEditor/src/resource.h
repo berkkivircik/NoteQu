@@ -52,6 +52,11 @@
 #define IDR_NOTEQU_TOOLBAR_TURKISH     61097
 #define IDR_NOTEQU_TOOLBAR_SPANISH     61098
 
+#define IDD_NOTEQU_LINK                61130
+#define IDC_NOTEQU_LINK_LABEL          61131
+#define IDC_NOTEQU_LINK_ADDRESS        61132
+#define IDC_NOTEQU_LINK_ERROR          61133
+
 #define IDI_NPPABOUT_LOGO           99
 #define IDI_M30ICON                100
 #define IDI_CHAMELEON              101

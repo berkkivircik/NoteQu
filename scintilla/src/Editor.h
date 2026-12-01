@@ -80,6 +80,7 @@ public:
 	void Clear() noexcept {
 		s.clear();
 		richSelection.runs.clear();
+		richSelection.links.clear();
 		rectangular = false;
 		lineCopy = false;
 		codePage = 0;

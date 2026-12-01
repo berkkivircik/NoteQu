@@ -130,6 +130,7 @@ SET(src_files
 			./Notepad_plus.cpp
 			./Notepad_plus_Window.cpp
 			./NppBigSwitch.cpp
+			./NoteQuLink.cpp
 			./NppCommands.cpp
 			./NppIO.cpp
 			./NppNotification.cpp

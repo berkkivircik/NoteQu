@@ -20,7 +20,7 @@
 
 
 #include "Buffer.h"
-#include "NoteQuSidecar.h"
+#include "NoteQuDocument.h"
 
 #include <windows.h>
 
@@ -90,6 +90,22 @@ namespace // anonymous
 		}
 
 		return defvalue; // fallback unknown
+	}
+
+	bool sameDocumentFile(const wchar_t *left, const wchar_t *right)
+	{
+		if (_wcsicmp(left, right) == 0) return true;
+		auto identity = [](const wchar_t *path, BY_HANDLE_FILE_INFORMATION &info) {
+			HANDLE file = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+									  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (file == INVALID_HANDLE_VALUE) return false;
+			const bool ok = GetFileInformationByHandle(file, &info) != 0;
+			CloseHandle(file);
+			return ok;
+		};
+		BY_HANDLE_FILE_INFORMATION a{}, b{};
+		return identity(left, a) && identity(right, b) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+			   a.nFileIndexLow == b.nFileIndexLow && a.nFileIndexHigh == b.nFileIndexHigh;
 	}
 
 	// local helper to get the current system time in milliseconds since Unix epoch (January 1, 1970)
@@ -937,11 +953,8 @@ BufferID FileManager::loadFile(const wchar_t* filename, Document doc, int encodi
 
 	//Get file size
 	int64_t fileSize = -1;
-	const wchar_t* pPath = filename;
-	if (!doesFileExist(pPath))
-	{
-		pPath = backupFileName;
-	}
+	const bool isSnapshotMode = backupFileName && doesFileExist(backupFileName);
+	const wchar_t* pPath = isSnapshotMode ? backupFileName : filename;
 
 	if (pPath)
 	{
@@ -1006,7 +1019,6 @@ BufferID FileManager::loadFile(const wchar_t* filename, Document doc, int encodi
 		}
 	}
 
-	bool isSnapshotMode = (backupFileName != NULL) && doesFileExist(backupFileName);
 	if (isSnapshotMode && !doesFileExist(fullpath)) // if backup mode and fullpath doesn't exist, we guess is UNTITLED
 	{
 		wcscpy_s(fullpath, MAX_PATH, filename); // we restore fullpath with filename, in our case is "new  #"
@@ -1021,7 +1033,10 @@ BufferID FileManager::loadFile(const wchar_t* filename, Document doc, int encodi
 	loadedFileFormat._eolFormat = EolType::unknown;
 	loadedFileFormat._language = L_TEXT;
 
-	bool loadRes = loadFileData(doc, fileSize, backupFileName ? backupFileName : fullpath, data, &UnicodeConvertor, loadedFileFormat);
+	const wchar_t *inputPath = isSnapshotMode ? backupFileName : fullpath;
+	bool loadRes = NoteQu::isDocumentPath(inputPath) || (isSnapshotMode && NoteQu::isDocumentSnapshot(inputPath))
+		? loadNoteQuDocument(doc, inputPath, loadedFileFormat)
+		: loadFileData(doc, fileSize, inputPath, data, &UnicodeConvertor, loadedFileFormat);
 
 	delete[] data;
 
@@ -1085,9 +1100,6 @@ bool FileManager::reloadBuffer(BufferID id)
 	loadedFileFormat._eolFormat = EolType::unknown;
 	loadedFileFormat._language = buf->getLangType();
 
-	buf->setLoadedDirty(false);	// Since the buffer will be reloaded from the disk, and it will be clean (not dirty), we can set _isLoadedDirty false safetly.
-								// Set _isLoadedDirty false before calling "_pscratchTilla->execute(SCI_CLEARALL);" in loadFileData() to avoid setDirty in SCN_SAVEPOINTREACHED / SCN_SAVEPOINTLEFT
-
 	//Get file size
 	int64_t fileSize = 0;
 	WIN32_FILE_ATTRIBUTE_DATA attributes{};
@@ -1109,8 +1121,23 @@ bool FileManager::reloadBuffer(BufferID id)
 	
 	char* data = new char[blockSize + 8]; // +8 for incomplete multibyte char
 
+	const bool wasLoadedDirty = buf->isLoadedDirty();
+	buf->setLoadedDirty(false);
 	buf->_canNotify = false;	//disable notify during file load, we don't want dirty status to be triggered
-	bool res = loadFileData(doc, fileSize, buf->getFullPathName(), data, &unicodeConvertor, loadedFileFormat);
+	bool res = false;
+	if (NoteQu::isDocumentPath(buf->getFullPathName()))
+	{
+		const Document replacement = _pscratchTilla->execute(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_TEXT_LARGE);
+		if (replacement)
+		{
+			res = loadNoteQuDocument(replacement, buf->getFullPathName(), loadedFileFormat);
+			if (res) replaceNoteQuDocument(buf, replacement);
+			else _pscratchTilla->execute(SCI_RELEASEDOCUMENT, 0, replacement);
+		}
+	}
+	else
+		res = loadFileData(doc, fileSize, buf->getFullPathName(), data, &unicodeConvertor, loadedFileFormat);
+	if (!res) buf->setLoadedDirty(wasLoadedDirty);
 	buf->_canNotify = true;
 
 	delete[] data;
@@ -1163,6 +1190,7 @@ void FileManager::setLoadedBufferEncodingAndEol(Buffer* buf, const Utf8_16_Read&
 bool FileManager::reloadBufferDeferred(BufferID id)
 {
 	Buffer* buf = getBufferByID(id);
+	if (NoteQu::isDocumentPath(buf->getFullPathName())) return reloadBuffer(id);
 	buf->setDeferredReload();
 	return true;
 }
@@ -1201,6 +1229,7 @@ bool FileManager::moveFile(BufferID id, const wchar_t* newFileName)
 
 	Buffer* buf = getBufferByID(id);
 	const wchar_t* fileNamePath = buf->getFullPathName();
+	if (NoteQu::isDocumentPath(fileNamePath) != NoteQu::isDocumentPath(newFileName)) return false;
 	if (!::MoveFileExW(fileNamePath, newFileName, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
 	{
 		if (::GetLastError() != ERROR_ACCESS_DENIED)
@@ -1318,11 +1347,31 @@ bool FileManager::backupCurrentBuffer()
 
 				backupFilePath += L"@";
 				backupFilePath += tmpbuf;
-
-				// Set created file name in buffer
+			}
+			const HWND editor = _pNotepadPlus->_pEditView->getHSelf();
+			const bool richSnapshot = NoteQu::isDocumentPath(buffer->getFullPathName()) ||
+				NoteQu::isDocumentPath(backupFilePath.c_str()) || SendMessage(editor, NoteQu::HasLinks, 0, 0) ||
+				(!buffer->getBackupFileName().empty() && NoteQu::isDocumentSnapshot(backupFilePath.c_str()));
+			if (richSnapshot)
+			{
+				const auto oldPath = buffer->getBackupFileName();
+				if (oldPath.empty())
+				{
+					static std::atomic<unsigned> serial{0};
+					backupFilePath += L"-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+									  std::to_wstring(++serial) + L".notequ";
+				}
+				const UINT codePage = buffer->getUnicodeMode() == uni8Bit ? GetACP() : CP_UTF8;
+				if (!NoteQu::saveDocument(editor, backupFilePath.c_str(), codePage, true)) return false;
 				buffer->setBackupFileName(backupFilePath);
-
-				// Session changes, save it
+				buffer->setTabCreatedTimeStringFromBakFile();
+				buffer->setModifiedStatus(false);
+				if (oldPath.empty()) _pNotepadPlus->saveCurrentSession();
+				return true;
+			}
+			if (buffer->getBackupFileName().empty())
+			{
+				buffer->setBackupFileName(backupFilePath);
 				hasModifForSession = true;
 			}
 
@@ -1449,8 +1498,6 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 	}
 
 	Buffer* buffer = getBufferByID(id);
-	bool isHiddenOrSys = false;
-
 	wchar_t fullpath[MAX_PATH]{};
 	if (isWin32NamespacePrefixedFileName(filename))
 	{
@@ -1477,7 +1524,7 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 	if (getFreeSpaceSuccessful)
 	{
 		int64_t fileSize = buffer->getFileLength();
-		if (fileSize >= 0 && lstrcmp(fullpath, currentBufFilePath) == 0) // if file to save does exist, and it's an operation "Save" but not "Save As"
+		if (fileSize >= 0 && !NoteQu::isDocumentPath(fullpath) && lstrcmp(fullpath, currentBufFilePath) == 0) // if file to save does exist, and it's an operation "Save" but not "Save As"
 		{
 			// if file exists and the operation "Save" but not "Save As", its current length should be considered as part of free room space since the file itself will be overrrided 
 			freeBytesForUser.QuadPart += fileSize;
@@ -1488,6 +1535,93 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 			return SavingStatus::NotEnoughRoom;
 	}
 
+	const bool nativeTarget = NoteQu::isDocumentPath(fullpath);
+	const bool richSource = NoteQu::isDocumentPath(currentBufFilePath) || hasNoteQuLinks(id);
+	if (!nativeTarget && richSource && (!isCopy || sameDocumentFile(currentBufFilePath, fullpath)))
+	{
+		SetLastError(ERROR_INVALID_NAME);
+		return SavingStatus::SaveWritingFailed;
+	}
+
+	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, buffer->_doc);
+	SavingStatus result = SavingStatus::SaveOK;
+	const UINT codePage = buffer->getUnicodeMode() == uni8Bit ? GetACP() : CP_UTF8;
+	if (nativeTarget)
+	{
+		if (!saveNoteQuBuffer(buffer, fullpath, isCopy, codePage))
+			result = SavingStatus::SaveWritingFailed;
+	}
+	else if (richSource)
+	{
+		if (!NoteQu::exportPlainText(_pscratchTilla->getHSelf(), fullpath, codePage))
+			result = SavingStatus::SaveWritingFailed;
+	}
+	else
+		result = savePlainBuffer(buffer, fullpath);
+	if (result != SavingStatus::SaveOK)
+	{
+		const DWORD error = GetLastError();
+		_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
+		SetLastError(error);
+		return result;
+	}
+
+	if (isCopy) // "Save a Copy As..." command
+	{
+		_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
+		return SavingStatus::SaveOK;	//all done - we don't change the current buffer's path to "fullpath", since it's "Save a Copy As..." action.
+	}
+
+	const size_t lengthDoc = _pscratchTilla->getCurrentDocLen();
+	const auto *buf = reinterpret_cast<const unsigned char *>(_pscratchTilla->execute(SCI_GETCHARACTERPOINTER));
+	buffer->setFileName(fullpath);
+
+	// if not a large file and language is normal text (not defined)
+	// we may try determine its language from its content
+	if (!buffer->isLargeFile() && buffer->_lang == L_TEXT)
+	{
+		LangType detectedLang = detectLanguageFromTextBeginning(buf, lengthDoc);
+
+		// if a language is detected from the content
+		if (detectedLang != L_TEXT)
+		{
+			buffer->_lang = detectedLang;
+			buffer->doNotify(BufferChangeFilename | BufferChangeTimestamp | BufferChangeLanguage);
+		}
+	}
+	buffer->setDirty(false);
+	buffer->setUnsync(false);
+	buffer->setSavePointDirty(false);
+	buffer->setStatus(DOC_REGULAR);
+	buffer->checkFileState();
+
+	_pscratchTilla->execute(SCI_SETSAVEPOINT);
+	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
+
+	wstring backupFilePath = buffer->getBackupFileName();
+	if (!backupFilePath.empty())
+	{
+		// delete backup file
+		buffer->setBackupFileName(wstring());
+		::DeleteFile(backupFilePath.c_str());
+	}
+
+	return SavingStatus::SaveOK;
+}
+
+bool FileManager::hasNoteQuLinks(BufferID id) const
+{
+	if (!id) return false;
+	const Document current = _pscratchTilla->execute(SCI_GETDOCPOINTER);
+	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, id->_doc);
+	bool hasLinks = _pscratchTilla->execute(NoteQu::HasLinks) != 0;
+	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, current);
+	return hasLinks;
+}
+
+SavingStatus FileManager::savePlainBuffer(Buffer *buffer, const wchar_t *fullpath)
+{
+	bool isHiddenOrSys = false;
 	WIN32_FILE_ATTRIBUTE_DATA attributes{};
 	attributes.dwFileAttributes = INVALID_FILE_ATTRIBUTES;
 	getFileAttributesExWithTimeout(fullpath, &attributes);
@@ -1495,7 +1629,7 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 	{
 		isHiddenOrSys = (attributes.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0;
 		if (isHiddenOrSys)
-			::SetFileAttributes(filename, attributes.dwFileAttributes & ~(FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM));
+			::SetFileAttributes(fullpath, attributes.dwFileAttributes & ~(FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM));
 	}
 
 	UniMode mode = buffer->getUnicodeMode();
@@ -1528,7 +1662,6 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 			return SavingStatus::SaveOpenFailed; // cannot continue, weird
 	}
 
-	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, buffer->_doc);	//generate new document
 
 	size_t lengthDoc = _pscratchTilla->getCurrentDocLen();
 	char* buf = (char*)_pscratchTilla->execute(SCI_GETCHARACTERPOINTER);	//to get characters directly from Scintilla buffer
@@ -1573,7 +1706,6 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 	// Error, we didn't write the entire document to disk.
 	if (!isWrittenSuccessful)
 	{
-		_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
 		if (!strTempFile.empty())
 			::DeleteFileW(strTempFile.c_str());
 		return SavingStatus::SaveWritingFailed;
@@ -1590,7 +1722,6 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 		DWORD dwNppUacOpError = invokeNppUacOp(strCmdLineParams);
 		if (dwNppUacOpError != NO_ERROR)
 		{
-			_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
 			::DeleteFileW(strTempFile.c_str()); // ensure no failed op remnant
 			::SetLastError(dwNppUacOpError); // set that as our current thread one for reporting later
 			return SavingStatus::SaveWritingFailed;
@@ -1599,47 +1730,8 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 
 	if (!NoteQu::saveSidecar(_pscratchTilla->getHSelf(), fullpath))
 	{
-		_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
 		buffer->setDirty(true);
 		return SavingStatus::SaveWritingFailed;
-	}
-
-	if (isCopy) // "Save a Copy As..." command
-	{
-		_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
-		return SavingStatus::SaveOK;	//all done - we don't change the current buffer's path to "fullpath", since it's "Save a Copy As..." action.
-	}
-
-	buffer->setFileName(fullpath);
-
-	// if not a large file and language is normal text (not defined)
-	// we may try determine its language from its content 
-	if (!buffer->isLargeFile() && buffer->_lang == L_TEXT)
-	{
-		LangType detectedLang = detectLanguageFromTextBeginning((unsigned char*)buf, lengthDoc);
-
-		// if a language is detected from the content
-		if (detectedLang != L_TEXT)
-		{
-			buffer->_lang = detectedLang;
-			buffer->doNotify(BufferChangeFilename | BufferChangeTimestamp | BufferChangeLanguage);
-		}
-	}
-	buffer->setDirty(false);
-	buffer->setUnsync(false);
-	buffer->setSavePointDirty(false);
-	buffer->setStatus(DOC_REGULAR);
-	buffer->checkFileState();
-
-	_pscratchTilla->execute(SCI_SETSAVEPOINT);
-	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
-
-	wstring backupFilePath = buffer->getBackupFileName();
-	if (!backupFilePath.empty())
-	{
-		// delete backup file
-		buffer->setBackupFileName(wstring());
-		::DeleteFile(backupFilePath.c_str());
 	}
 
 	return SavingStatus::SaveOK;
@@ -1770,7 +1862,7 @@ BufferID FileManager::bufferFromDocument(Document doc, bool isMainEditZone)
 {
 	NppParameters& nppParamInst = NppParameters::getInstance();
 	std::wstring newTitle = L"newNonMainEditZoneInvisibleTitle "; // This title is invisible for "Document map", "Find result" or other Scintilla controls other than _mainEditView and _subEditView.
-                                                                  // Its strong length and the space at the end are for preventing the tab name modification from the collision with it.
+																  // Its strong length and the space at the end are for preventing the tab name modification from the collision with it.
 
 	if (isMainEditZone) // only _mainEditView or _subEditView is main edit zone, so we count new number of doc only for these 2 scintilla edit views.
 	{
@@ -1898,6 +1990,107 @@ LangType FileManager::detectLanguageFromTextBeginning(const unsigned char *data,
 
 	// Unrecognized first line, we assume it is a text file for now
 	return L_TEXT;
+}
+
+bool FileManager::loadNoteQuDocument(Document doc, const wchar_t *filename, LoadedFileFormat &format)
+{
+	NoteQu::DocumentContent content;
+	if (!NoteQu::readDocument(filename, content))
+	{
+		NppParameters::getInstance().getNativeLangSpeaker()->messageBox("NoteQuDocumentInvalid",
+			_pNotepadPlus->_pEditView->getHSelf(),
+			L"This NoteQu document could not be read. It may be damaged or use an unsupported format.",
+			L"Open NoteQu document", MB_OK | MB_ICONWARNING);
+		return false;
+	}
+
+	format._encoding = SC_CP_UTF8;
+	format._eolFormat = getEOLFormatForm(content.text.data(), content.text.size(),
+		NppParameters::getInstance().getNppGUI().getNewDocDefaultSettings()._format);
+	return fillNoteQuDocument(doc, content);
+}
+
+bool FileManager::fillNoteQuDocument(Document doc, const NoteQu::DocumentContent &content)
+{
+	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, doc);
+	_pscratchTilla->execute(SCI_SETSTATUS, SC_STATUS_OK);
+	_pscratchTilla->execute(SCI_ALLOCATE, content.text.size());
+	bool ok = _pscratchTilla->execute(SCI_GETSTATUS) == SC_STATUS_OK;
+	if (ok)
+	{
+		const bool readOnly = _pscratchTilla->execute(SCI_GETREADONLY) != 0;
+		_pscratchTilla->execute(SCI_SETREADONLY, false);
+		_pscratchTilla->execute(SCI_SETUNDOCOLLECTION, false);
+		_pscratchTilla->execute(SCI_CLEARALL);
+		_pscratchTilla->execute(SCI_SETCODEPAGE, SC_CP_UTF8);
+		_pscratchTilla->execute(SCI_APPENDTEXT, content.text.size(), reinterpret_cast<LPARAM>(content.text.data()));
+		ok = _pscratchTilla->getCurrentDocLen() == content.text.size() &&
+			 _pscratchTilla->execute(NoteQu::SetState, 0, reinterpret_cast<LPARAM>(&content.metadata)) != 0;
+		_pscratchTilla->execute(SCI_EMPTYUNDOBUFFER);
+		_pscratchTilla->execute(SCI_SETSAVEPOINT);
+		_pscratchTilla->execute(SCI_SETUNDOCOLLECTION, true);
+		_pscratchTilla->execute(SCI_SETREADONLY, readOnly);
+	}
+	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, _scratchDocDefault);
+	return ok;
+}
+
+void FileManager::replaceNoteQuDocument(Buffer *buffer, Document replacement)
+{
+	const auto previous = buffer->_doc;
+	buffer->_doc = replacement;  // transfer the creator's reference to FileManager
+	for (auto *view : buffer->_referees)
+	{
+		// doReload already detaches visible views; Save As keeps them attached.
+		if (view->execute(SCI_GETDOCPOINTER) != previous) continue;
+		const auto anchor = view->execute(SCI_COUNTCHARACTERS, 0, view->execute(SCI_GETANCHOR));
+		const auto caret = view->execute(SCI_COUNTCHARACTERS, 0, view->execute(SCI_GETCURRENTPOS));
+		const auto firstLine = view->execute(SCI_GETFIRSTVISIBLELINE);
+		const auto mask = view->execute(SCI_GETMODEVENTMASK);
+		view->execute(SCI_SETMODEVENTMASK, 0);
+		view->execute(SCI_SETDOCPOINTER, 0, replacement);
+		view->execute(SCI_SETSEL, view->execute(SCI_POSITIONRELATIVE, 0, anchor),
+		              view->execute(SCI_POSITIONRELATIVE, 0, caret));
+		view->execute(SCI_SETFIRSTVISIBLELINE, firstLine);
+		view->execute(SCI_SETMODEVENTMASK, mask);
+	}
+	_pscratchTilla->execute(SCI_RELEASEDOCUMENT, 0, previous);
+}
+
+bool FileManager::saveNoteQuBuffer(Buffer *buffer, const wchar_t *path, bool isCopy, UINT codePage)
+{
+	NoteQu::DocumentContent content;
+	if (!NoteQu::captureDocument(_pscratchTilla->getHSelf(), codePage, content, true)) return false;
+	Document replacement = 0;
+	if (!isCopy && buffer->getUnicodeMode() == uni8Bit)
+	{
+		replacement = _pscratchTilla->execute(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_TEXT_LARGE);
+		if (!replacement) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
+		if (!fillNoteQuDocument(replacement, content))
+		{
+			_pscratchTilla->execute(SCI_RELEASEDOCUMENT, 0, replacement);
+			SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+			return false;
+		}
+	}
+	if (!NoteQu::writeDocument(path, content))
+	{
+		const DWORD error = GetLastError();
+		if (replacement) _pscratchTilla->execute(SCI_RELEASEDOCUMENT, 0, replacement);
+		SetLastError(error);
+		return false;
+	}
+	if (replacement)
+	{
+		replaceNoteQuDocument(buffer, replacement);
+		_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, replacement);
+	}
+	if (!isCopy)
+	{
+		buffer->setEncoding(-1);
+		buffer->setUnicodeMode(uniUTF8_NoBOM);
+	}
+	return true;
 }
 
 bool FileManager::loadFileData(Document doc, int64_t fileSize, const wchar_t * filename, char* data, Utf8_16_Read * unicodeConvertor, LoadedFileFormat& fileFormat)
@@ -2242,6 +2435,8 @@ BufferID FileManager::getBufferFromDocument(Document doc)
 
 bool FileManager::createEmptyFile(const wchar_t* path)
 {
+	if (NoteQu::isDocumentPath(path))
+		return NoteQu::writeDocument(path, NoteQu::DocumentContent{}, false, NoteQu::DocumentWrite::CreateNew);
 	Win32_IO_File file(path);
 	if (!file.isOpened())
 	{

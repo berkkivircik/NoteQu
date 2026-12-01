@@ -857,6 +857,19 @@ BreakFinder::BreakFinder(const LineLayout *ll_, const Selection *psel, Range lin
 			}
 		}
 	}
+	if (FlagSet(breakFor, BreakFor::Foreground)) {
+		const auto start = posLineStart + nextBreak;
+		const auto end = posLineStart + lineRange.end;
+		const auto &links = pdoc->rich.state.links;
+		auto link = std::upper_bound(links.begin(), links.end(), start,
+			[](NoteQu::Position pos, const NoteQu::Link &item) { return pos < item.end; });
+		for (; link != links.end() && link->start < end; ++link) {
+			if (link->start > start)
+				Insert(static_cast<Sci::Position>(link->start) - posLineStart);
+			if (link->end < end)
+				Insert(static_cast<Sci::Position>(link->end) - posLineStart);
+		}
+	}
 	if (FlagSet(breakFor, BreakFor::Foreground) && pvsDraw->indicatorsSetFore) {
 		for (const IDecoration *deco : pdoc->decorations->View()) {
 			if (pvsDraw->indicators[deco->Indicator()].OverridesTextFore()) {

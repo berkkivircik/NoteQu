@@ -720,6 +720,8 @@ protected:
 	uint32_t _restorePositionRetryCount = 0;
 
 	intptr_t _beginSelectPosition = -1;
+	intptr_t _noteQuLinkPressPosition = -1;
+	BufferID _noteQuLinkPressBuffer = nullptr;
 	static std::string _defaultCharList;
 	bool _isMultiPasteActive = false;
 

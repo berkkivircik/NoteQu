@@ -38,6 +38,8 @@ enum Field : unsigned
     All = 511
 };
 constexpr unsigned GetFormat = 51001, ApplyFormat = 51002, GetState = 51003, SetState = 51004;
+constexpr unsigned GetLink = 51005, ApplyLink = 51006, GetNextLink = 51007, HasLinks = 51008;
+constexpr size_t maxLinkTargetBytes = 8192;
 struct Format
 {
     unsigned mask = 0;
@@ -80,10 +82,48 @@ struct Run
     unsigned style = 0;
     bool operator==(const Run &b) const { return start == b.start && end == b.end && style == b.style; }
 };
+struct Link
+{
+    Position start = 0, end = 0;
+    std::string target;
+    bool operator==(const Link &other) const {
+        return start == other.start && end == other.end && target == other.target;
+    }
+};
+
+// Stored as UTF-8 independently of the document encoding. Opening a target
+// also requires the application's URL scheme and authority checks.
+inline bool validLinkTarget(const std::string &target) noexcept
+{
+    if (target.empty() || target.size() > maxLinkTargetBytes)
+        return false;
+    for (size_t i = 0; i < target.size();)
+    {
+        const auto ch = static_cast<unsigned char>(target[i++]);
+        if (ch < 0x20 || ch == 0x7f)
+            return false;
+        if (ch < 0x80)
+            continue;
+        if (ch < 0xc2 || ch > 0xf4)
+            return false;
+        const size_t trailing = ch < 0xe0 ? 1 : (ch < 0xf0 ? 2 : 3);
+        if (target.size() - i < trailing)
+            return false;
+        const auto first = static_cast<unsigned char>(target[i]);
+        if ((ch == 0xe0 && first < 0xa0) || (ch == 0xed && first >= 0xa0) ||
+            (ch == 0xf0 && first < 0x90) || (ch == 0xf4 && first >= 0x90))
+            return false;
+        for (size_t n = 0; n < trailing; ++n)
+            if ((static_cast<unsigned char>(target[i++]) & 0xc0) != 0x80)
+                return false;
+    }
+    return true;
+}
 struct State
 {
     std::vector<Format> formats{Format{}};
     std::vector<Run> runs;
+    std::vector<Link> links;
 };
 struct SelectionFormat
 {
@@ -106,7 +146,7 @@ struct Restore
 // Versioned bounded wire format shared by sidecars and the private clipboard type.
 inline std::string encode(const State &s)
 {
-    std::string out("NOTEX01\0", 8);
+    std::string out(s.links.empty() ? "NOTEX01\0" : "NOTEX02\0", 8);
     auto number = [&](std::uint64_t n)
     {
         for (int i = 0; i < 8; ++i)
@@ -131,11 +171,23 @@ inline std::string encode(const State &s)
         number(r.end);
         number(r.style);
     }
+    if (!s.links.empty())
+    {
+        number(s.links.size());
+        for (const auto &link : s.links)
+        {
+            number(link.start);
+            number(link.end);
+            number(link.target.size());
+            out += link.target;
+        }
+    }
     return out;
 }
 inline bool decode(const std::string &in, State &result, Position length)
 {
-    if (in.size() < 24 || (in.compare(0, 8, std::string("NOTEX01\0", 8)) &&
+    const bool withLinks = in.compare(0, 8, "NOTEX02\0", 8) == 0;
+    if (length < 0 || in.size() < 24 || (!withLinks && in.compare(0, 8, std::string("NOTEX01\0", 8)) &&
         in.compare(0, 8, std::string(previousWireMagic, 8))))
         return false;
     size_t p = 8;
@@ -192,6 +244,26 @@ inline bool decode(const std::string &in, State &result, Position length)
         s.runs.push_back({static_cast<Position>(a), static_cast<Position>(b), static_cast<unsigned>(id)});
         previous = static_cast<Position>(b);
     }
+    if (withLinks)
+    {
+        const auto count = number();
+        if (!ok || count == 0 || count > 1000000 || count > (in.size() - p) / 25)
+            return false;
+        previous = 0;
+        for (std::uint64_t i = 0; i < count; ++i)
+        {
+            const auto start = number(), end = number(), size = number();
+            if (!ok || start < static_cast<std::uint64_t>(previous) || end <= start ||
+                end > static_cast<std::uint64_t>(length) || size > maxLinkTargetBytes || size > in.size() - p)
+                return false;
+            auto target = in.substr(p, static_cast<size_t>(size));
+            if (!validLinkTarget(target))
+                return false;
+            p += static_cast<size_t>(size);
+            s.links.push_back({static_cast<Position>(start), static_cast<Position>(end), std::move(target)});
+            previous = static_cast<Position>(end);
+        }
+    }
     if (!ok || p != in.size())
         return false;
     result = std::move(s);
@@ -203,7 +275,53 @@ class Formatting
   public:
     State state;
     std::uint64_t revision = 0;
-    std::map<int, std::vector<Run>> history;
+    struct Snapshot
+    {
+        std::vector<Run> runs;
+        std::vector<Link> links;
+    };
+    std::map<int, Snapshot> history;
+    const Link *nextLink(Position pos) const noexcept
+    {
+        const auto i = std::upper_bound(state.links.begin(), state.links.end(), pos,
+            [](Position p, const Link &link) { return p < link.end; });
+        return i == state.links.end() ? nullptr : &*i;
+    }
+    const Link *linkAt(Position pos) const noexcept
+    {
+        const auto *link = nextLink(pos);
+        return link && link->start <= pos ? link : nullptr;
+    }
+    bool applyLink(const Link &change)
+    {
+        if (change.start < 0 || change.end <= change.start ||
+            (!change.target.empty() && !validLinkTarget(change.target)))
+            return false;
+        std::vector<Link> next;
+        for (const auto &link : state.links)
+        {
+            if (link.end <= change.start || link.start >= change.end)
+                next.push_back(link);
+            else
+            {
+                if (link.start < change.start)
+                    next.push_back({link.start, change.start, link.target});
+                if (change.end < link.end)
+                    next.push_back({change.end, link.end, link.target});
+            }
+        }
+        if (!change.target.empty())
+        {
+            auto at = std::lower_bound(next.begin(), next.end(), change.start,
+                [](const Link &link, Position p) { return link.start < p; });
+            next.insert(at, change);
+        }
+        if (next == state.links)
+            return false;
+        state.links = std::move(next);
+        ++revision;
+        return true;
+    }
     unsigned at(Position pos) const
     {
         auto i = std::upper_bound(state.runs.begin(), state.runs.end(), pos,
@@ -238,18 +356,28 @@ class Formatting
     }
     void checkpoint(int action, bool truncate = false)
     {
-        if (state.runs.empty() && history.empty())
+        if (state.runs.empty() && state.links.empty() && history.empty())
             return;
         if (truncate)
             history.erase(history.upper_bound(action), history.end());
-        history[action] = state.runs;
+        history[action] = {state.runs, state.links};
     }
     void restoreHistory(int action)
     {
         if (history.empty())
             return;
         auto i = history.upper_bound(action);
-        state.runs = i == history.begin() ? std::vector<Run>{} : (--i)->second;
+        if (i == history.begin())
+        {
+            state.runs.clear();
+            state.links.clear();
+        }
+        else
+        {
+            --i;
+            state.runs = i->second.runs;
+            state.links = i->second.links;
+        }
         ++revision;
     }
     void clearHistory() noexcept { history.clear(); }
@@ -286,7 +414,17 @@ class Formatting
     }
     void insert(Position pos, Position count)
     {
-        if (count <= 0 || state.runs.empty())
+        if (count <= 0)
+            return;
+        // Characters typed at either boundary remain outside the link.
+        for (auto &link : state.links)
+        {
+            if (pos <= link.start)
+                link.start += count;
+            if (pos < link.end)
+                link.end += count;
+        }
+        if (state.runs.empty())
             return;
         unsigned inherited = at(pos > 0 ? pos - 1 : pos);
         std::vector<Run> next;
@@ -310,7 +448,19 @@ class Formatting
     }
     void erase(Position pos, Position count)
     {
-        if (count <= 0 || state.runs.empty())
+        if (count <= 0)
+            return;
+        auto afterDeletion = [pos, count](Position endpoint) {
+            return endpoint - std::clamp(endpoint - pos, Position{0}, count);
+        };
+        for (auto &link : state.links)
+        {
+            link.start = afterDeletion(link.start);
+            link.end = afterDeletion(link.end);
+        }
+        state.links.erase(std::remove_if(state.links.begin(), state.links.end(),
+            [](const Link &link) { return link.start == link.end; }), state.links.end());
+        if (state.runs.empty())
             return;
         std::vector<Run> next;
         for (auto r : state.runs)

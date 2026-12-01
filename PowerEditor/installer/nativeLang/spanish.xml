@@ -211,6 +211,9 @@ Translation note:
 					<Item id="42088" name="Copiar todos las rutas de los archivos"/>
 					<Item id="42032" name="E&amp;jecutar macro múltiples veces..."/>
 					<Item id="42033" name="Atributo de solo lectura en Windows"/>
+					<Item id="49952" name="Insertar o editar enlace..."/>
+					<Item id="49953" name="Editar enlace..."/>
+					<Item id="49954" name="Quitar enlace"/>
 					<Item id="42035" name="Comentar una línea"/>
 					<Item id="42036" name="Descomentar una línea"/>
 					<Item id="42055" name="Eliminar líneas vacías"/>
@@ -482,6 +485,11 @@ Translation note:
 		</Menu>
 
 		<Dialog>
+			<NoteQuLink title="Insertar enlace">
+				<Item id="61131" name="Dirección web"/>
+				<Item id="1" name="Aceptar"/>
+				<Item id="2" name="Cancelar"/>
+			</NoteQuLink>
 			<Find title="" titleFind="Buscar" titleReplace="Sustituir" titleFindInFiles="Buscar en archivos" titleFindInProjects="Buscar en proyectos" titleMark="Marcar">
 				<Item id="1" name="Encontrar siguiente"/>
 				<Item id="1722" name="Hacia atrás"/>
@@ -1495,6 +1503,8 @@ Al cargar, Windows se autenticará automáticamente en ese servidor, lo que podr
 			</NoteQuFormattingToolbar>
 		</Dialog>
 		<MessageBox>
+			<NoteQuDocumentInvalid title="Abrir documento de NoteQu" message="No se pudo leer el documento de NoteQu. Puede que esté dañado o que utilice un formato incompatible."/>
+			<NoteQuExportPlain title="Exportar texto sin formato" message="¿Guardar una copia de texto sin formato sin los enlaces insertados? El documento con enlaces seguirá abierto."/>
 			<!-- $INT_REPLACE$ and $STR_REPLACE$ are place holders, don't translate these place holders. -->
 			<ContextMenuXmlEditWarning title="Editar menú emergente" message="Editar &quot;contextMenu.xml&quot; le permite modificar el menú contextual emergente de Notepad++.
 Tiene que reiniciar Notepad++ para que surta efecto después de modificarlo."/>
@@ -1763,6 +1773,10 @@ Continúe solo si comprende los riesgos."/>
 			</Menus>
 		</ProjectManager>
 		<MiscStrings>
+			<notequ-link-edit-title value="Editar enlace"/>
+			<notequ-link-invalid value="Introduzca una dirección completa que comience por http:// o https://."/>
+			<notequ-link-selection value="Seleccione texto para crear un enlace o sitúe el cursor dentro de uno existente."/>
+			<notequ-link-open-error value="Windows no pudo abrir este enlace."/>
 			<notequ-toolbar-customize value="Personalizar la barra de formato"/>
 			<notequ-toolbar-save-error value="No se pudo guardar la configuración de la barra de formato."/>
 			<notequ-toolbar-font-family value="Tipo de letra"/>
@@ -1900,6 +1914,7 @@ El texto pegado en este campo incluye caracteres no visibles (quizás de fin de 
 			<find-regex-zero-length-match value="coincidencia longitud cero"/>
 			<session-save-folder-as-workspace value="Guardar carpeta como espacio de trabajo"/>
 			<tab-untitled-string value="nuevo"/>
+			<notequ-document-type value="Documento de NoteQu"/>
 			<file-save-assign-type value="&amp;Agregar extensión"/>
 			<close-panel-tip value="Cerrar"/>
 			<IncrementalFind-FSFound value="$INT_REPLACE$ coinciden"/>

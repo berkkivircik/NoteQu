@@ -3182,9 +3182,21 @@ void ScintillaWin::Paste() {
                 if(length<=bytes.size()-std::min<size_t>(8,bytes.size()) && length>0)hasFormat=NoteQu::decode(bytes.substr(8,static_cast<size_t>(length)),pastedFormat,unicode.size());
                 formatted.Unlock();
             }
-            if(hasFormat)for(auto& r:pastedFormat.runs){
-                auto offset=[&](NoteQu::Position p){auto prefix=EncodeWString(unicode.substr(0,static_cast<size_t>(p)));if(convertPastes)prefix=Document::TransformLineEnds(prefix,pdoc->eolMode);return static_cast<NoteQu::Position>(prefix.size());};
-                r.start=offset(r.start);r.end=offset(r.end);
+            if (hasFormat) {
+                auto offset = [&](NoteQu::Position p) {
+                    auto prefix = EncodeWString(unicode.substr(0, static_cast<size_t>(p)));
+                    if (convertPastes)
+                        prefix = Document::TransformLineEnds(prefix, pdoc->eolMode);
+                    return static_cast<NoteQu::Position>(prefix.size());
+                };
+                auto remap = [&](auto &ranges) {
+                    for (auto &range : ranges) {
+                        range.start = offset(range.start);
+                        range.end = offset(range.end);
+                    }
+                };
+                remap(pastedFormat.runs);
+                remap(pastedFormat.links);
             }
             memUSelection.Unlock();
 		}
@@ -3199,6 +3211,10 @@ void ScintillaWin::Paste() {
         InsertPasteShape(putf, pasteShape);
         if(hasFormat && simple && !pdoc->IsReadOnly()) {
             NoteQu::Change clear;clear.start=insertStart;clear.end=sel.MainCaret();pdoc->ApplyRichFormat(clear);
+            if (pdoc->rich.linkAt(insertStart))
+                pdoc->ApplyRichLink({insertStart, sel.MainCaret(), {}});
+            for (const auto &link : pastedFormat.links)
+                pdoc->ApplyRichLink({insertStart + link.start, insertStart + link.end, link.target});
             for(auto r:pastedFormat.runs){NoteQu::Change c;c.start=insertStart+r.start;c.end=insertStart+r.end;c.value=pastedFormat.formats[r.style];pdoc->ApplyRichFormat(c);}
         }
 	}
@@ -3657,7 +3673,14 @@ void ScintillaWin::CopyToClipboard(const SelectionText &selectedText) {
     if(!selectedText.rectangular && !selectedText.lineCopy) {
         auto state=selectedText.richSelection;
         const auto cp=IsUnicodeMode()?CP_UTF8:CodePageFromCharSet(selectedText.characterSet,selectedText.codePage);
-        for(auto& r:state.runs){r.start=MultiByteToWideChar(cp,0,selectedText.Data(),static_cast<int>(r.start),nullptr,0);r.end=MultiByteToWideChar(cp,0,selectedText.Data(),static_cast<int>(r.end),nullptr,0);}
+        auto remap = [&](auto &ranges) {
+            for (auto &range : ranges) {
+                range.start = MultiByteToWideChar(cp, 0, selectedText.Data(), static_cast<int>(range.start), nullptr, 0);
+                range.end = MultiByteToWideChar(cp, 0, selectedText.Data(), static_cast<int>(range.end), nullptr, 0);
+            }
+        };
+        remap(state.runs);
+        remap(state.links);
         auto bytes=NoteQu::encode(state);std::uint64_t size=bytes.size();
         GlobalMemory format;format.Allocate(bytes.size()+8);
         if(format){memcpy(format.ptr,&size,8);memcpy(static_cast<char*>(format.ptr)+8,bytes.data(),bytes.size());format.SetClip(RegisterClipboardFormatW(L"NoteX.RichText.v1"));}
