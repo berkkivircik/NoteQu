@@ -1468,8 +1468,26 @@ bool Document::ApplyRichFormat(const NoteQu::Change& change) {
     CheckReadOnly();
     if (change.fields > NoteQu::All || change.value.mask > NoteQu::All || change.value.family.size()>256 || change.value.size<600 || change.value.size>9600) return false;
     if (cb.IsReadOnly() || change.start < 0 || change.end > LengthNoExcept() || change.end <= change.start) return false;
-    auto before = rich.state.runs;
+    NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links};
     if (!rich.apply(change)) return false;
+    RecordRichChange(std::move(before));
+    return true;
+}
+
+bool Document::ApplyRichLink(const NoteQu::Link &link) {
+    CheckReadOnly();
+    if (cb.IsReadOnly() || link.start < 0 || link.end <= link.start || link.end > LengthNoExcept() ||
+        MovePositionOutsideChar(static_cast<Sci::Position>(link.start), 1, true) != link.start ||
+        MovePositionOutsideChar(static_cast<Sci::Position>(link.end), 1, true) != link.end)
+        return false;
+    NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links};
+    if (!rich.applyLink(link))
+        return false;
+    RecordRichChange(std::move(before));
+    return true;
+}
+
+void Document::RecordRichChange(NoteQu::Formatting::Snapshot before) {
     const int current = cb.UndoCurrent();
     rich.history.erase(rich.history.upper_bound(current), rich.history.end());
     rich.history[current] = std::move(before);
@@ -1479,7 +1497,6 @@ bool Document::ApplyRichFormat(const NoteQu::Change& change) {
     rich.checkpoint(cb.UndoCurrent());
     NotifySavePoint(false);
     RichChanged();
-    return true;
 }
 
 bool Document::RestoreRichFormat(const NoteQu::Restore& restore) {
@@ -1489,12 +1506,26 @@ bool Document::RestoreRichFormat(const NoteQu::Restore& restore) {
         if (r.start < previous || r.end <= r.start || r.end > LengthNoExcept() || r.style >= restore.state.formats.size()) return false;
         previous = r.end;
     }
+    NoteQu::Position previousLinkEnd = 0;
+    for (const auto &link : restore.state.links) {
+        if (link.start < previousLinkEnd || link.end <= link.start || link.end > LengthNoExcept() ||
+            MovePositionOutsideChar(static_cast<Sci::Position>(link.start), 1, true) != link.start ||
+            MovePositionOutsideChar(static_cast<Sci::Position>(link.end), 1, true) != link.end ||
+            !NoteQu::validLinkTarget(link.target)) return false;
+        previousLinkEnd = link.end;
+    }
     if (restore.undoable) {
         if (cb.IsReadOnly()) return false;
         cb.BeginUndoAction();
         NoteQu::Change clear; clear.end = LengthNoExcept(); ApplyRichFormat(clear);
         for (const auto& r : restore.state.runs) {
             NoteQu::Change c; c.start=r.start;c.end=r.end;c.value=restore.state.formats[r.style];ApplyRichFormat(c);
+        }
+        if (rich.state.links != restore.state.links) {
+            NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links};
+            rich.state.links = restore.state.links;
+            ++rich.revision;
+            RecordRichChange(std::move(before));
         }
         cb.EndUndoAction();
     } else {

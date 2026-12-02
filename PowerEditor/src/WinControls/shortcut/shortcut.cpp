@@ -717,6 +717,24 @@ void Accelerator::updateShortcuts()
 	vector<UserCommand> & userCommands = nppParam.getUserCommandList();
 	vector<PluginCmdShortcut> & pluginCommands = nppParam.getPluginCommandList();
 
+	// Existing assignments take precedence over the new default on upgraded profiles.
+	const auto usesCtrlK = [](const KeyCombo& key) {
+		return key._key == VK_K && key._isCtrl && !key._isShift && !key._isAlt;
+	};
+	const auto otherCtrlK = [&](const auto& command) {
+		return command.getID() != IDM_EDIT_NOTEQU_LINK && usesCtrlK(command.getKeyCombo());
+	};
+	const bool ctrlKAssigned = std::any_of(shortcuts.begin(), shortcuts.end(), otherCtrlK)
+		|| std::any_of(macros.begin(), macros.end(), otherCtrlK)
+		|| std::any_of(userCommands.begin(), userCommands.end(), otherCtrlK)
+		|| std::any_of(pluginCommands.begin(), pluginCommands.end(), otherCtrlK)
+		|| std::any_of(nppParam.getScintillaKeyList().begin(), nppParam.getScintillaKeyList().end(),
+			[&](const ScintillaKeyMap& map) {
+				for (size_t index = 0; index < map.getSize(); ++index)
+					if (usesCtrlK(map.getKeyComboByIndex(index))) return true;
+				return false;
+			});
+
 	size_t nbMenu = shortcuts.size();
 	size_t nbMacro = macros.size();
 	size_t nbUserCmd = userCommands.size();
@@ -731,6 +749,8 @@ void Accelerator::updateShortcuts()
 	//no validation performed, it might be that invalid shortcuts are being used by default. Allows user to 'hack', might be a good thing
 	for (i = 0; i < nbMenu; ++i)
 	{
+		if (shortcuts[i].getID() == IDM_EDIT_NOTEQU_LINK && ctrlKAssigned && usesCtrlK(shortcuts[i].getKeyCombo()))
+			continue;
 		if (shortcuts[i].isEnabled())
 		{
 			_pAccelArray[offset].cmd = static_cast<WORD>(shortcuts[i].getID());
@@ -843,6 +863,12 @@ void Accelerator::updateFullMenu()
 	vector<CommandShortcut> commands = nppParam.getUserShortcuts();
 	for (size_t i = 0; i < commands.size(); ++i)
 	{
+		// The mapper retains the requested assignment so its conflict is visible.
+		// The menu advertises only a shortcut that will actually dispatch here.
+		if (commands[i].getID() == IDM_EDIT_NOTEQU_LINK && _pAccelArray &&
+			std::none_of(_pAccelArray, _pAccelArray + _nbAccelItems,
+				[](const ACCEL& entry) { return entry.cmd == IDM_EDIT_NOTEQU_LINK; }))
+			commands[i].clear();
 		updateMenuItemByCommand(commands[i]);
 	}
 

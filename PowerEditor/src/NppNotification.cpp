@@ -20,6 +20,7 @@
 
 
 #include "localization.h"
+#include "NoteQuLink.h"
 #include "Notepad_plus_Window.h"
 #include "NoteQuProductUI.h"
 #include "functionListPanel.h"
@@ -381,6 +382,10 @@ BOOL Notepad_plus::notify(SCNotification *notification)
 			}
 			else
 			{
+				// An embedded target takes precedence when its label also looks like a URL.
+				if (NoteQuLink::at(*notifyView, notification->position))
+					break;
+
 				// Double click with no modifiers
 				// Check whether cursor is within URL
 				auto indicMsk = notifyView->execute(SCI_INDICATORALLONFOR, notification->position);

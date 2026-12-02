@@ -211,6 +211,9 @@
 					<Item id="42088" name="Tüm Dosya Yollarını Kopyala"/>
 					<Item id="42032" name="&amp;Makroyu Birden Çok Kez Çalıştır"/>
 					<Item id="42033" name="Windows Üzerinde Salt Okunur Özniteliği"/>
+					<Item id="49952" name="Bağlantı Ekle veya Düzenle..."/>
+					<Item id="49953" name="Bağlantıyı Düzenle..."/>
+					<Item id="49954" name="Bağlantıyı Kaldır"/>
 					<Item id="42035" name="Tek Satır Yorum Alanı Aç"/>
 					<Item id="42036" name="Tek Satır Yorum Alanını Kapat"/>
 					<Item id="42055" name="Boş Satırları Kaldır"/>
@@ -481,6 +484,11 @@
 		</Menu>
 
 		<Dialog>
+			<NoteQuLink title="Bağlantı Ekle">
+				<Item id="61131" name="Web adresi"/>
+				<Item id="1" name="Tamam"/>
+				<Item id="2" name="İptal"/>
+			</NoteQuLink>
 			<Find title="" titleFind="Bul" titleReplace="Değiştir" titleFindInFiles="Dosyalarda Bul" titleFindInProjects="Projelerde Bul" titleMark="İşaretle">
 				<Item id="1" name="&amp;Sonrakini Bul"/>
 				<Item id="1722" name="Geriye Doğru"/>
@@ -1498,6 +1506,8 @@ Yine de yüklensin mi?"/>
 			</NoteQuFormattingToolbar>
 		</Dialog>
 		<MessageBox>
+			<NoteQuDocumentInvalid title="NoteQu belgesini aç" message="NoteQu belgesi okunamadı. Dosya hasarlı olabilir veya desteklenmeyen bir biçim kullanıyor olabilir."/>
+			<NoteQuExportPlain title="Düz Metin Olarak Dışa Aktar" message="Gömülü bağlantılar olmadan düz metin kopyası kaydedilsin mi? Bağlantılı belge açık kalacak."/>
 			<!-- $INT_REPLACE$ ve $STR_REPLACE$ birer yer tutucudur, bu yer tutucuları çevirmeyin. -->
 			<ContextMenuXmlEditWarning title="contextMenu.xml Dosyasını Düzenle" message="contextMenu.xml dosyasını düzenleyerek Notepad++ sağ tık bağlam menüsü değiştirilebilir.
 Değişikliklerin etkin olması için Notepad++ yeniden başlatılmalıdır."/>
@@ -1758,6 +1768,10 @@ Güvenlik dolayısıyla, açılan shortcuts.xml dosyasını gözden geçirin. E�
 			</Menus>
 		</ProjectManager>
 		<MiscStrings>
+			<notequ-link-edit-title value="Bağlantıyı Düzenle"/>
+			<notequ-link-invalid value="http:// veya https:// ile başlayan tam bir adres girin."/>
+			<notequ-link-selection value="Yeni bağlantı için metin seçin veya imleci mevcut bir bağlantının içine yerleştirin."/>
+			<notequ-link-open-error value="Windows bu bağlantıyı açamadı."/>
 			<notequ-toolbar-customize value="Biçimlendirme Araç Çubuğunu Özelleştir"/>
 			<notequ-toolbar-save-error value="Biçimlendirme araç çubuğu ayarları kaydedilemedi."/>
 			<notequ-toolbar-font-family value="Yazı tipi"/>
@@ -1895,6 +1909,7 @@ Bu alana yapıştırılmış yazıda görünmeyen (belki satır sonu) karakterle
 			<find-regex-zero-length-match value="sıfır uzunluk eşleşmesi"/>
 			<session-save-folder-as-workspace value="Klasörü Çalışma Alanı Olarak Kaydet"/>
 			<tab-untitled-string value="yeni "/>
+			<notequ-document-type value="NoteQu belgesi"/>
 			<file-save-assign-type value="Uz&amp;antı Ekle"/>
 			<close-panel-tip value="Kapat"/>
 			<IncrementalFind-FSNotFound value="Sözcük bulunamadı"/>

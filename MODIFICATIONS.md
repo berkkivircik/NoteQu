@@ -1,5 +1,9 @@
 # NoteQu modification notice
 
+## 2026-12-02 — Embedded links on Windows
+
+Added link range tracking, rendering, editing, and undo to the Windows editor. Added a single-file document format and integrated it with Save As, reload, and session recovery.
+
 ## 2026-11-20 — Windows menu branding and main toolbar
 
 Apply NoteQu product labels after Windows menu localization without rewriting

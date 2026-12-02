@@ -2182,6 +2182,12 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
 					}
 				}
 			}
+			const bool inLink = model.pdoc->rich.linkAt(iDoc) != nullptr;
+			if (inLink) {
+				const auto back = vsDraw.RenderStyle(styleMain).back;
+				const int brightness = 299 * back.GetRed() + 587 * back.GetGreen() + 114 * back.GetBlue();
+				textFore = brightness < 128000 ? ColourRGBA(110, 180, 255) : ColourRGBA(5, 99, 193);
+			}
 			InSelection inSelection = vsDraw.selection.visible ? model.sel.CharacterInSelection(iDoc) : InSelection::inNone;
 			if (FlagSet(vsDraw.caret.style, CaretStyle::Curses) && (inSelection == InSelection::inMain))
 				inSelection = CharacterInCursesSelection(iDoc, model, vsDraw);
@@ -2310,12 +2316,12 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
                 strikeRect.bottom=strikeRect.top+1;
                 surface->FillRectangleAligned(strikeRect,textFore);
             }
-			if ((inHotspot && vsDraw.hotspotUnderline) || vsDraw.RenderStyle(styleMain).underline) {
+			if (inLink || (inHotspot && vsDraw.hotspotUnderline) || vsDraw.RenderStyle(styleMain).underline) {
 				PRectangle rcUL = rcSegment;
 				rcUL.top = ybase + 1;
 				rcUL.bottom = ybase + 2;
 				ColourRGBA colourUnderline = textFore;
-				if (inHotspot && vsDraw.hotspotUnderline) {
+				if (!inLink && inHotspot && vsDraw.hotspotUnderline) {
 					colourUnderline = vsDraw.ElementColour(Element::HotSpotActive).value_or(textFore);
 				}
 				surface->FillRectangleAligned(rcUL, colourUnderline);

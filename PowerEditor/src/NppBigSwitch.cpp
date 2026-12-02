@@ -37,6 +37,7 @@
 #include "fileBrowser.h"
 #include "NppDarkMode.h"
 #include "NppConstants.h"
+#include "NoteQuLink.h"
 
 using namespace std;
 
@@ -2129,6 +2130,7 @@ LRESULT Notepad_plus::process(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
 					POINT p{};
 					p.x = GET_X_LPARAM(lParam);
 					p.y = GET_Y_LPARAM(lParam);
+					auto link = NoteQuLink::selection(*_pEditView);
 					if ((p.x == -1) && (p.y == -1))
 					{
 						// context menu activated via keyboard; pop up at text caret position
@@ -2137,7 +2139,28 @@ LRESULT Notepad_plus::process(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
 						p.y = static_cast<LONG>(_pEditView->execute(SCI_POINTYFROMPOSITION, 0, caretPos));
 						::ClientToScreen(activeViewHwnd, &p);
 					}
-					scintillaContextmenu.display(p);
+					else
+					{
+						POINT client = p;
+						::ScreenToClient(activeViewHwnd, &client);
+						const auto pos = _pEditView->execute(SCI_CHARPOSITIONFROMPOINTCLOSE, client.x, client.y);
+						if (auto pointed = NoteQuLink::at(*_pEditView, pos))
+							link = std::move(pointed);
+						else if (_pEditView->execute(SCI_GETSELECTIONEMPTY))
+							link.reset();
+					}
+					if (link && !link->target.empty() && !_pEditView->execute(SCI_GETREADONLY))
+					{
+						HMENU menu = scintillaContextmenu.getMenuHandle();
+						NoteQuLink::appendContextCommands(menu, _pEditView->getHinst(), _nativeLangSpeaker);
+						const int chosen = ::TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, hwnd, nullptr);
+						if (chosen == IDM_EDIT_NOTEQU_LINK_EDIT || chosen == IDM_EDIT_NOTEQU_LINK_REMOVE)
+							NoteQuLink::run(*_pEditView, _nativeLangSpeaker, chosen, std::move(link));
+						else if (chosen)
+							::SendMessage(hwnd, WM_COMMAND, chosen, 0);
+					}
+					else
+						scintillaContextmenu.display(p);
 
 					return TRUE;
 				}

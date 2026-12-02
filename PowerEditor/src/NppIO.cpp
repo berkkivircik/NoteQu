@@ -42,6 +42,7 @@
 #include "Notepad_plus_Window.h"
 #include "Notepad_plus_msgs.h"
 #include "NppConstants.h"
+#include "NoteQuDocument.h"
 #include "NppDarkMode.h"
 #include "Parameters.h"
 #include "ReadDirectoryChanges.h"
@@ -641,6 +642,9 @@ bool Notepad_plus::doReload(BufferID id, bool alert)
 		_subEditView.execute(SCI_SETMODEVENTMASK, MODEVENTMASK_ON);
 		_subEditView.restoreCurrentPosPreStep();
 	}
+
+	// A failed reload preserves the original document, including its undo history.
+	if (!res) return false;
 
 	const auto& svp = NppParameters::getInstance().getSVP();
 
@@ -1787,9 +1791,10 @@ bool Notepad_plus::fileSave(BufferID bufferID)
 			return false;
 		}
 
-		if (buf->isUntitled())
+		if (buf->isUntitled() || (!NoteQu::isDocumentPath(buf->getFullPathName()) && MainFileManager.hasNoteQuLinks(bufferID)))
 		{
-			return fileSaveAs(bufferID);
+			// Exporting a plain copy does not satisfy a save requested by Close or Save All.
+			return fileSaveAs(bufferID) && !buf->isDirty();
 		}
 
 		const NppGUI & nppgui = (NppParameters::getInstance()).getNppGUI();
@@ -2000,6 +2005,8 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 
 	wstring origPathname = buf->getFullPathName();
 	bool wasUntitled = buf->isUntitled();
+	const bool hasLinks = MainFileManager.hasNoteQuLinks(bufferID);
+	const bool richDocument = NoteQu::isDocumentPath(origPathname.c_str()) || hasLinks;
 
 	CustomFileDialog fDlg(_pPublicInterface->getHSelf());
 
@@ -2008,11 +2015,19 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 	LangType langType = buf->getLangType();
 
 	const bool defaultAllTypes = NppParameters::getInstance().getNppGUI()._setSaveDlgExtFiltToAllTypes;
+	const wstring documentType = _nativeLangSpeaker.getLocalizedStrFromID("notequ-document-type", L"NoteQu document");
+	fDlg.setExtFilter(documentType.c_str(), L".notequ");
 	const int langTypeIndex = setFileOpenSaveDlgFilters(fDlg, false, langType);
 	
-	fDlg.setDefFileName(buf->getFileName());
-
-	fDlg.setExtIndex(langTypeIndex + 1); // +1 for "All types"
+	wstring suggestedName = buf->getFileName();
+	if (richDocument && !NoteQu::isDocumentPath(suggestedName.c_str()))
+	{
+		suggestedName.resize(::PathFindExtensionW(suggestedName.c_str()) - suggestedName.c_str());
+		suggestedName += L".notequ";
+	}
+	fDlg.setDefFileName(suggestedName.c_str());
+	const int plainFilterIndex = langTypeIndex < 0 ? 0 : langTypeIndex + 2;
+	fDlg.setExtIndex(richDocument ? 1 : plainFilterIndex);
 
 	fDlg.setSaveAsCopy(isSaveCopy);
 
@@ -2028,7 +2043,7 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 	fDlg.setTitle(localizedTitle.c_str());
 
 	const wstring checkboxLabel = _nativeLangSpeaker.getLocalizedStrFromID("file-save-assign-type", L"&Append extension");
-	fDlg.enableFileTypeCheckbox(checkboxLabel, !defaultAllTypes);
+	fDlg.enableFileTypeCheckbox(checkboxLabel, richDocument || !defaultAllTypes);
 
 	// Disable file autodetection before opening save dialog to prevent use-after-delete bug.
 	NppParameters& nppParam = NppParameters::getInstance();
@@ -2038,7 +2053,8 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 	wstring fn = fDlg.doSaveDlg();
 
 	// Remember the selected state
-	(nppParam.getNppGUI())._setSaveDlgExtFiltToAllTypes = !fDlg.getFileTypeCheckboxValue();
+	if (!richDocument)
+		nppParam.getNppGUI()._setSaveDlgExtFiltToAllTypes = !fDlg.getFileTypeCheckboxValue();
 
 	// Enable file autodetection again.
 	(nppParam.getNppGUI())._fileAutoDetection = cdBefore;
@@ -2052,6 +2068,15 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 		if (other == BUFFER_INVALID // both (current and other) views don't contain the same file (path), "Save As" action is allowed.
 			|| other->getID() == bufferID->getID()) // or if user saves the file by using "Save As" instead of "Save" (ie. in "Save As" dialog to chooses the same file), then it's still legit.
 		{
+			const bool exportPlain = richDocument && !NoteQu::isDocumentPath(fn.c_str());
+			if (exportPlain)
+			{
+				if (_nativeLangSpeaker.messageBox("NoteQuExportPlain", _pPublicInterface->getHSelf(),
+					L"Save a plain-text copy without embedded links? The linked document will remain open.",
+					L"Export Plain Text", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+					return false;
+				isSaveCopy = true;
+			}
 			bool res = doSave(bufferID, fn.c_str(), isSaveCopy);
 			//Changing lexer after save seems to work properly
 			if (!wasUntitled && !isSaveCopy)
@@ -2400,6 +2425,7 @@ void Notepad_plus::fileOpen()
 	fDlg.setTitle(localizedTitle.c_str());
 	fDlg.setExtFilter(L"All types", L".*");
 
+	fDlg.setExtFilter(_nativeLangSpeaker.getLocalizedStrFromID("notequ-document-type", L"NoteQu document").c_str(), L".notequ");
 	setFileOpenSaveDlgFilters(fDlg, true);
 
 	BufferID lastOpened = BUFFER_INVALID;

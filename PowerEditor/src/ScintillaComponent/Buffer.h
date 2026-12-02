@@ -20,6 +20,7 @@
 #include "Utf8_16.h"
 
 
+namespace NoteQu { struct DocumentContent; }
 class Notepad_plus;
 class Buffer;
 typedef Buffer* BufferID;	//each buffer has unique ID by which it can be retrieved
@@ -103,6 +104,7 @@ public:
 	bool reloadBuffer(BufferID id);
 	bool reloadBufferDeferred(BufferID id);
 	SavingStatus saveBuffer(BufferID id, const wchar_t* filename, bool isCopy = false);
+	bool hasNoteQuLinks(BufferID id) const;
 	bool backupCurrentBuffer();
 	bool deleteBufferBackup(BufferID id);
 	bool deleteFile(BufferID id);
@@ -144,6 +146,11 @@ private:
 	int detectCodepage(char* buf, size_t len);
 	bool isAutoDetectEncodingDisabled4Loading = false;
 
+	bool fillNoteQuDocument(Document doc, const NoteQu::DocumentContent &content);
+	void replaceNoteQuDocument(Buffer *buffer, Document replacement);
+	bool saveNoteQuBuffer(Buffer *buffer, const wchar_t *path, bool isCopy, UINT codePage);
+	bool loadNoteQuDocument(Document doc, const wchar_t* filename, LoadedFileFormat& fileFormat);
+	SavingStatus savePlainBuffer(Buffer* buffer, const wchar_t* fullpath);
 	bool loadFileData(Document doc, int64_t fileSize, const wchar_t* filename, char* buffer, Utf8_16_Read* UnicodeConvertor, LoadedFileFormat& fileFormat);
 	LangType detectLanguageFromTextBeginning(const unsigned char *data, size_t dataLen);
 
@@ -415,7 +422,7 @@ private:
 	BufferID _id = nullptr;
 
 	//document properties
-	Document _doc;	//invariable
+	Document _doc;
 	LangType _lang = L_TEXT;
 	std::wstring _userLangExt; // it's useful if only (_lang == L_USER)
 	bool _isDirty = false;

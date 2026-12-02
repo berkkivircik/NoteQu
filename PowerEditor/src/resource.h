@@ -24,14 +24,14 @@
 
 //************ Notepad++ version **************************
 
-#define NOTEPAD_PLUS_VERSION L"NoteQu v1.7.6"
+#define NOTEPAD_PLUS_VERSION L"NoteQu v1.7.7"
 
 // should be X.Y : ie. if VERSION_DIGITALVALUE == 4, 7, 1, 0 , then X = 4, Y = 71
 // ex : #define VERSION_VALUE L"5.63\0"
 #define VERSION_INTERNAL_VALUE L"8.981\0"
 
-#define VERSION_PRODUCT_VALUE L"1.7.6.0\0"
-#define VERSION_DIGITALVALUE 1, 7, 6, 0
+#define VERSION_PRODUCT_VALUE L"1.7.7.0\0"
+#define VERSION_DIGITALVALUE 1, 7, 7, 0
 
 //**********************************************************
 
@@ -51,6 +51,11 @@
 #define IDC_NOTEQU_FORMAT_TOOLBAR_RESET 61096
 #define IDR_NOTEQU_TOOLBAR_TURKISH     61097
 #define IDR_NOTEQU_TOOLBAR_SPANISH     61098
+
+#define IDD_NOTEQU_LINK                61130
+#define IDC_NOTEQU_LINK_LABEL          61131
+#define IDC_NOTEQU_LINK_ADDRESS        61132
+#define IDC_NOTEQU_LINK_ERROR          61133
 
 #define IDI_NPPABOUT_LOGO           99
 #define IDI_M30ICON                100

@@ -7,6 +7,7 @@
 #pragma once
 #include "NppDarkMode.h"
 #include "NoteQuFormat.h"
+#include "NoteQuDialogLanguage.h"
 #include "NoteQuToolbarLayout.h"
 #include "ScintillaEditView.h"
 #include "dpiManagerV2.h"
@@ -521,26 +522,8 @@ class NoteQuTools {
 
   const NativeLangSpeaker &toolbarLanguage(NppXml::NewDocument &document,
                                            NativeLangSpeaker &bundled) const {
-    const auto dialog = NppXml::firstChildElement(language->getNativeLang(), "Dialog");
-    if (dialog && NativeLangSpeaker::searchDlgNode(dialog, "NoteQuFormattingToolbar"))
-      return *language;
-    const char *file = language->getFileName();
-    if (!file)
-      return *language;
-    int resourceId;
-    if (_stricmp(file, "turkish.xml") == 0)
-      resourceId = IDR_NOTEQU_TOOLBAR_TURKISH;
-    else if (_stricmp(file, "spanish.xml") == 0)
-      resourceId = IDR_NOTEQU_TOOLBAR_SPANISH;
-    else
-      return *language;
     const auto instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(window, GWLP_HINSTANCE));
-    const auto resource = FindResourceW(instance, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
-    const auto data = resource ? LockResource(LoadResource(instance, resource)) : nullptr;
-    if (!data || !document.load_buffer(data, SizeofResource(instance, resource)))
-      return *language;
-    bundled.init(&document);
-    return bundled;
+    return noteQuDialogLanguage(*language, instance, "NoteQuFormattingToolbar", document, bundled);
   }
 
   struct ToolbarDialog {

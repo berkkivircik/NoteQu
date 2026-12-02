@@ -1,5 +1,6 @@
 // Modified for NoteQu on 2026-11-18: authenticated updates and bundled-command privacy.
 #include "NoteQuUpdate.h"
+#include "NoteQuLink.h"
 // NoteQu modifications: Copyright (C) 2026 Berk Kivircik.
 // Modified for NoteQu; latest publication changes: 2026-10-28.
 // See MODIFICATIONS.md. Original copyright and license notices are preserved.
@@ -544,6 +545,12 @@ void Notepad_plus::command(int id)
 			}
 			break;
 		}
+
+		case IDM_EDIT_NOTEQU_LINK:
+		case IDM_EDIT_NOTEQU_LINK_EDIT:
+		case IDM_EDIT_NOTEQU_LINK_REMOVE:
+			NoteQuLink::run(*_pEditView, _nativeLangSpeaker, id, NoteQuLink::selection(*_pEditView));
+			break;
 
 		case IDM_EDIT_COPY_LINK:
 		{

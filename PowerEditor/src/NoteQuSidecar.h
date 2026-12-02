@@ -23,6 +23,25 @@ inline std::array<unsigned char, 32> textDigest(HWND editor)
 inline std::wstring sidecarPath(const wchar_t *file) { return std::wstring(file) + L".notex"; }
 inline std::wstring previousSidecarPath(const wchar_t *file) { return std::wstring(file) + previousSidecarExtension(); }
 inline bool validSidecarMagic(const char *magic) { return memcmp(magic, "NOTEXSC1", 8) == 0 || memcmp(magic, "NPPSIDE1", 8) == 0; }
+// Drop unused style definitions while preserving the associations of live runs.
+inline bool compactStyles(State &state)
+{
+    std::vector<unsigned> mapped(state.formats.size(), 0);
+    std::vector<Format> formats{Format{}};
+    for (auto &run : state.runs)
+    {
+        if (!run.style || run.style >= mapped.size()) return false;
+        auto &newStyle = mapped[run.style];
+        if (!newStyle)
+        {
+            newStyle = static_cast<unsigned>(formats.size());
+            formats.push_back(state.formats[run.style]);
+        }
+        run.style = newStyle;
+    }
+    state.formats = std::move(formats);
+    return true;
+}
 inline bool saveSidecar(HWND editor, const wchar_t *file)
 {
     State state;
@@ -49,25 +68,13 @@ inline bool saveSidecar(HWND editor, const wchar_t *file)
     }
     else if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
         return false;
-    // Remove unused historical formats from the persisted representation.
-    State compact;
-    for (auto r : state.runs)
-    {
-        auto &f = state.formats[r.style];
-        auto it = std::find(compact.formats.begin(), compact.formats.end(), f);
-        if (it == compact.formats.end())
-        {
-            compact.formats.push_back(f);
-            r.style = static_cast<unsigned>(compact.formats.size() - 1);
-        }
-        else
-            r.style = static_cast<unsigned>(it - compact.formats.begin());
-        compact.runs.push_back(r);
-    }
+    // The plain-file companion is always style-only.
+    state.links.clear();
+    if (!compactStyles(state)) return false;
     auto hash = textDigest(editor);
     std::string bytes = "NOTEXSC1";
     bytes.append(reinterpret_cast<const char *>(hash.data()), hash.size());
-    bytes += encode(compact);
+    bytes += encode(state);
     static std::atomic<unsigned> serial{0};
     auto temp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++serial);
     HANDLE h =
@@ -122,6 +129,7 @@ inline void loadSidecar(HWND editor, const wchar_t *file)
     if (ok)
         ok = decode(bytes.substr(40), restore.state, SendMessage(editor, SCI_GETLENGTH, 0, 0));
     if (ok) {
+        restore.state.links.clear();
         SendMessage(editor, SetState, 0, reinterpret_cast<LPARAM>(&restore));
         // Rename only a validated companion, without replacing a newer file.
         if (previousFile) MoveFileExW(path.c_str(), currentPath.c_str(), MOVEFILE_WRITE_THROUGH);
