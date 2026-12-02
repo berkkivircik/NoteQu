@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.7
+
+- On Windows, select text and press Ctrl+K to attach a web link. Ctrl+click opens the address. Right-click the linked text to edit or remove its target. The command is available in Settings > Shortcut Mapper.
+- Save a Windows document as `.notequ` to carry its text, formatting, and embedded links in one file. Session recovery preserves linked text and addresses.
+
 ## 1.7.6
 
 - Keep NoteQu branding in the Windows Help menu when using English, Turkish, or
