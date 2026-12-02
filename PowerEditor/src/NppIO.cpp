@@ -643,6 +643,9 @@ bool Notepad_plus::doReload(BufferID id, bool alert)
 		_subEditView.restoreCurrentPosPreStep();
 	}
 
+	// A failed reload preserves the original document, including its undo history.
+	if (!res) return false;
+
 	const auto& svp = NppParameters::getInstance().getSVP();
 
 	// Once reload is complete, activate buffer which will take care of

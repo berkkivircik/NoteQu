@@ -46,14 +46,19 @@ def set_text(window, value):
     assert u.SendMessageW(window, 0xC, 0, c.addressof(data))
 
 
+def fixture_editor(main):
+    def ready(child):
+        return u.IsWindowVisible(child) and u.SendMessageW(child, 2006, 0, 0) == len("Project guide")
+    return wait_until(lambda: find_child(main, "Scintilla", ready), "fixture open in editor")
+
+
 def exercise(executable, document, destination=None):
     process = subprocess.Popen([str(executable), "-multiInst", "-nosession", "-noPlugin",
                                 str(document)], cwd=executable.parent)
     try:
         pid, main = wait_window(executable)
         assert pid == process.pid
-        editor = find_child(main, "Scintilla", u.IsWindowVisible)
-        assert editor and u.SendMessageW(editor, 2006, 0, 0) == len("Project guide")
+        editor = fixture_editor(main)
         u.SendMessageW(editor, 2160, 0, 7)
         press(main, LINK)
         dialog = wait_until(lambda: modal(process, lambda w: u.GetDlgItem(w, ADDRESS)), "link dialog")
@@ -106,8 +111,7 @@ def recovery(executable, document):
         try:
             pid, main_window = wait_window(executable)
             assert pid == process.pid
-            editor = find_child(main_window, "Scintilla", u.IsWindowVisible)
-            assert editor and u.SendMessageW(editor, 2006, 0, 0) == len("Project guide")
+            editor = fixture_editor(main_window)
             u.SendMessageW(editor, 2160, 0, 7)
             press(main_window, LINK)
             dialog = wait_until(lambda: modal(process, lambda w: u.GetDlgItem(w, ADDRESS)), "recovery link")
