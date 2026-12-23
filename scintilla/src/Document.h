@@ -301,6 +301,7 @@ public:
     NoteQu::Formatting rich;
     bool ApplyRichLink(const NoteQu::Link &link);
     void RecordRichChange(NoteQu::Formatting::Snapshot before);
+    void ApplyPastedFormat(Sci::Position start, Sci::Position end, const NoteQu::State &pasted);
     bool ApplyRichFormat(const NoteQu::Change& change);
     bool RestoreRichFormat(const NoteQu::Restore& restore);
     void RichChanged();

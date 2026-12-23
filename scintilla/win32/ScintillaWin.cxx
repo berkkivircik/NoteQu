@@ -146,6 +146,8 @@ using Microsoft::WRL::ComPtr;
 #define MK_ALT 32
 #endif
 
+#include "NoteQuClipboard.h"
+
 // __uuidof is a Microsoft extension but makes COM code neater, so disable warning
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wlanguage-extension-token"
@@ -3139,13 +3141,30 @@ bool SupportedFormat(const FORMATETC *pFE) noexcept {
 
 }
 
+namespace {
+std::string ClipboardBytes(const wchar_t *name, size_t limit) {
+	const auto type = RegisterClipboardFormatW(name);
+	if (!type || !IsClipboardFormatAvailable(type))
+		return {};
+	const auto handle = GetClipboardData(type);
+	if (!handle)
+		return {};
+	const size_t length = GlobalSize(handle);
+	if (length == 0 || length > limit)
+		return {};
+	const auto data = static_cast<const char *>(GlobalLock(handle));
+	if (!data)
+		return {};
+	const std::unique_ptr<void, decltype(&GlobalUnlock)> lock(handle, GlobalUnlock);
+	return std::string(data, length);
+}
+}
+
 void ScintillaWin::Paste() {
 	bool isLine = false;
 	bool isRectangular = false;
-	bool hasUnicodeText = false;
-	std::string putf;
-	NoteQu::State pastedFormat;
-	bool hasFormat=false;
+	std::wstring unicode;
+	std::string native, html, rtf;
 
 	{
 		Clipboard clipboard(MainHWND());
@@ -3166,58 +3185,66 @@ void ScintillaWin::Paste() {
 			}
 		}
 
-		// Use CF_UNICODETEXT if available
-		GlobalMemory memUSelection(::GetClipboardData(CF_UNICODETEXT));
-		if (const wchar_t *uptr = static_cast<const wchar_t *>(memUSelection.ptr)) {
-			hasUnicodeText = true;
-			putf = EncodeWString(uptr);
-            std::wstring_view unicode(uptr);
-            HANDLE richData = ::GetClipboardData(RegisterClipboardFormatW(L"NoteX.RichText.v1"));
-            if (!richData) richData = ::GetClipboardData(RegisterClipboardFormatW(NoteQu::previousClipboardName().c_str()));
-            GlobalMemory formatted(richData);
-            if(formatted && formatted.Size()<=64*1024*1024) {
-                std::string bytes(static_cast<const char*>(formatted.ptr),formatted.Size());
-                // GlobalAlloc can round up; the first 8 bytes contain the payload size.
-                std::uint64_t length=0;if(bytes.size()>=8)memcpy(&length,bytes.data(),8);
-                if(length<=bytes.size()-std::min<size_t>(8,bytes.size()) && length>0)hasFormat=NoteQu::decode(bytes.substr(8,static_cast<size_t>(length)),pastedFormat,unicode.size());
-                formatted.Unlock();
-            }
-            if (hasFormat) {
-                auto offset = [&](NoteQu::Position p) {
-                    auto prefix = EncodeWString(unicode.substr(0, static_cast<size_t>(p)));
-                    if (convertPastes)
-                        prefix = Document::TransformLineEnds(prefix, pdoc->eolMode);
-                    return static_cast<NoteQu::Position>(prefix.size());
-                };
-                auto remap = [&](auto &ranges) {
-                    for (auto &range : ranges) {
-                        range.start = offset(range.start);
-                        range.end = offset(range.end);
-                    }
-                };
-                remap(pastedFormat.runs);
-                remap(pastedFormat.links);
-            }
-            memUSelection.Unlock();
+		const auto handle = GetClipboardData(CF_UNICODETEXT);
+		const auto text = static_cast<const wchar_t *>(GlobalLock(handle));
+		if (!text)
+			return;
+		const std::unique_ptr<void, decltype(&GlobalUnlock)> lock(handle, GlobalUnlock);
+		unicode.assign(text, wcsnlen(text, GlobalSize(handle)/sizeof(wchar_t)));
+		if (sel.Count() == 1 && !isLine && !isRectangular && !pdoc->IsReadOnly()) {
+			native = ClipboardBytes(L"NoteX.RichText.v1", 64 * 1024 * 1024);
+			if (native.empty())
+				native = ClipboardBytes(NoteQu::previousClipboardName().c_str(), 64 * 1024 * 1024);
+			if (native.empty()) {
+				html = ClipboardBytes(L"HTML Format", NoteQu::ClipboardImport::maxBytes);
+				rtf = ClipboardBytes(L"Rich Text Format", NoteQu::ClipboardImport::maxBytes);
+			}
 		}
 	}
 
-	if (hasUnicodeText) {
-		UndoGroup ug(pdoc);
-		const PasteShape pasteShape = isRectangular ? PasteShape::rectangular : (isLine ? PasteShape::line : PasteShape::stream);
-		ClearSelection(multiPasteMode == MultiPaste::Each);
-        const auto insertStart=sel.MainCaret();
-        const bool simple=sel.Count()==1 && pasteShape==PasteShape::stream;
-        InsertPasteShape(putf, pasteShape);
-        if(hasFormat && simple && !pdoc->IsReadOnly()) {
-            NoteQu::Change clear;clear.start=insertStart;clear.end=sel.MainCaret();pdoc->ApplyRichFormat(clear);
-            if (pdoc->rich.linkAt(insertStart))
-                pdoc->ApplyRichLink({insertStart, sel.MainCaret(), {}});
-            for (const auto &link : pastedFormat.links)
-                pdoc->ApplyRichLink({insertStart + link.start, insertStart + link.end, link.target});
-            for(auto r:pastedFormat.runs){NoteQu::Change c;c.start=insertStart+r.start;c.end=insertStart+r.end;c.value=pastedFormat.formats[r.style];pdoc->ApplyRichFormat(c);}
-        }
+	NoteQu::State pasted;
+	bool formatted = false;
+	if (native.size() >= 8) {
+		std::uint64_t length = 0;
+		memcpy(&length, native.data(), sizeof(length));
+		if (length <= native.size()-8)
+			formatted = NoteQu::decode(native.substr(8, static_cast<size_t>(length)), pasted, unicode.size());
 	}
+	if (!formatted && !html.empty())
+		formatted = NoteQu::ClipboardImport::html(std::string_view(html.c_str()), unicode, pasted);
+	if (!formatted && !rtf.empty())
+		formatted = NoteQu::ClipboardImport::rtf(rtf, unicode, pasted);
+
+	const std::string putf = EncodeWString(unicode);
+	if (formatted) {
+		// Convert disjoint ranges incrementally. Re-encoding every prefix makes large tables quadratic.
+		auto remap = [&](auto &ranges) {
+			size_t cursor = 0;
+			NoteQu::Position bytes = 0;
+			auto advance = [&](NoteQu::Position &offset) {
+				const auto end = static_cast<size_t>(offset);
+				auto part = EncodeWString(std::wstring_view(unicode).substr(cursor, end-cursor));
+				if (convertPastes)
+					part = Document::TransformLineEnds(part, pdoc->eolMode);
+				bytes += part.size();
+				cursor = end;
+				offset = bytes;
+			};
+			for (auto &range : ranges) {
+				advance(range.start);
+				advance(range.end);
+			}
+		};
+		remap(pasted.runs);
+		remap(pasted.links);
+	}
+	UndoGroup ug(pdoc);
+	const PasteShape pasteShape = isRectangular ? PasteShape::rectangular : (isLine ? PasteShape::line : PasteShape::stream);
+	ClearSelection(multiPasteMode == MultiPaste::Each);
+	const auto insertStart = sel.MainCaret();
+	InsertPasteShape(putf, pasteShape);
+	if (formatted)
+		pdoc->ApplyPastedFormat(insertStart, sel.MainCaret(), pasted);
 	Redraw();
 }
 
