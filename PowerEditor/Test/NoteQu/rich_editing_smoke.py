@@ -196,8 +196,10 @@ def protect_rename(app, docs):
         warning = wait_until(lambda: modal(proc, lambda w: "Cannot Rename File" in field_text(w)),
                              "refuse rename of clean formatted plain document")
         assert find_child(warning, "Static", lambda w: "Save As" in field_text(w))
-        press(warning, 1)
-        wait_until(lambda: not u.IsWindow(warning), "dismiss rename warning")
+        confirm = find_child(warning, "Button", lambda w: u.IsWindowVisible(w) and bool(field_text(w)))
+        assert confirm
+        u.PostMessageW(confirm, 0x00F5, 0, 0)
+        wait_until(lambda: not u.IsWindowVisible(warning), "dismiss rename warning")
     assert {item: item.read_bytes() for item in docs.iterdir()} == inventory
     print("PASS rename preserves a clean formatted text file and its matched legacy companion")
 
