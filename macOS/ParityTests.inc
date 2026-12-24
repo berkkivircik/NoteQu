@@ -104,6 +104,35 @@ static NSData *Sample();
         Send(view, SCI_PASTE);
         Check([view.string isEqual:@"Word"] && !State(view).runs.empty(), "paste directly from RTF-only clipboard");
         SetText(view, NSData.data);
+        external(@"", nil);
+        [board setData:rtf forType:NSPasteboardTypeRTF];
+        Send(view, SCI_PASTE);
+        Check([view.string isEqual:@"Word"] && !State(view).runs.empty(), "empty text flavor falls through to RTF");
+        SetText(view, NSData.data);
+        external(@"Go", @"<a href='https://example.org/'>Go</a>");
+        [board setData:[@"invalid" dataUsingEncoding:NSUTF8StringEncoding] forType:@"com.berkkivircik.notex.rich-text"];
+        Send(view, SCI_PASTE);
+        Check(State(view).runs.empty() && State(view).links.size() == 1 &&
+              NXReadCompanion(NXCompanion(Text(view), State(view)), Text(view), saved) && saved.links == State(view).links,
+              "invalid native clipboard falls through to a link-only HTML label");
+        SetText(view, NSData.data);
+        external(@"A\r\nB", @"<b>A</b><br><i>B</i>");
+        NoteQu::State split;
+        NoteQu::Format strong;
+        strong.mask = NoteQu::Bold;
+        strong.bold = true;
+        split.formats.push_back(strong);
+        split.runs.push_back({0, 2, 1});
+        const auto bytes = NoteQu::encode(split);
+        NSDictionary *invalid = @{@"text": [@"A\r\nB" dataUsingEncoding:NSUTF8StringEncoding],
+                                  @"format": [NSData dataWithBytes:bytes.data() length:bytes.size()]};
+        [board setData:[NSPropertyListSerialization dataWithPropertyList:invalid
+                 format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil] forType:@"com.berkkivircik.notex.rich-text"];
+        Send(view, SCI_PASTE);
+        auto safe = State(view);
+        Check([view.string isEqual:@"A\nB"] && safe.runs.size() == 2 && safe.runs[1].start == 2 &&
+              safe.formats[safe.runs[1].style].italic, "native range splitting CRLF falls back to aligned HTML");
+        SetText(view, NSData.data);
         external(nil, @"<div><b>Only</b><br><i>HTML</i></div>");
         Check(Send(view, SCI_CANPASTE), "HTML-only paste is enabled");
         Send(view, SCI_PASTE);
@@ -118,6 +147,14 @@ static NSData *Sample();
         Send(view, SCI_PASTE);
         Check([view.string isEqual:@"safe"] && State(view).runs.empty(), "read-only editor rejects formatted paste");
         Send(view, SCI_SETREADONLY, 0);
+        SetText(view, [@"ab" dataUsingEncoding:NSUTF8StringEncoding]);
+        Send(view, SCI_SETSELECTION, 0, 0);
+        Send(view, SCI_ADDSELECTION, 2, 2);
+        external(@"X", @"<i>X</i>");
+        Send(view, SCI_PASTE);
+        Check([view.string isEqual:@"XabX"] && State(view).runs.empty(),
+              "multi-caret paste uses plain text at each insertion point");
+        Send(view, SCI_SETSEL, 0, 0);
         SetText(view, NSData.data);
     }
     NXRunTool *runner=[NXRunTool new];

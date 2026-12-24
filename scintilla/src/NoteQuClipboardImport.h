@@ -47,6 +47,22 @@ inline std::wstring wide(View v) {
 	return out;
 }
 
+// A range cannot split a code point or the two bytes of one CRLF.
+// Otherwise converting line endings per range would count one break twice.
+inline bool validBoundaries(const State &state, View text) {
+	auto boundary = [text](Position offset) {
+		if (offset < 0 || static_cast<size_t>(offset) > text.size())
+			return false;
+		const auto pos = static_cast<size_t>(offset);
+		return !pos || pos == text.size() ||
+			(!Scintilla::Internal::UTF8IsTrailByte(static_cast<unsigned char>(text[pos])) &&
+			 !(text[pos - 1] == '\r' && text[pos] == '\n'));
+	};
+	auto valid = [&](const auto &range) { return boundary(range.start) && boundary(range.end); };
+	return std::all_of(state.runs.begin(), state.runs.end(), valid) &&
+		std::all_of(state.links.begin(), state.links.end(), valid);
+}
+
 inline bool toUtf8Offsets(State &state, View text) {
 	using namespace Scintilla::Internal;
 	auto convert = [text](auto &ranges) {

@@ -1109,7 +1109,8 @@ bool ScintillaCocoa::Paste(bool forceRectangular, bool rtfOnly) {
 	NSPasteboard *board = NSPasteboard.generalPasteboard;
 	SelectionText selectedText;
 	bool native = false;
-	const bool hasText = !rtfOnly && GetPasteboardData(board, &selectedText, &native);
+	if (!rtfOnly)
+		GetPasteboardData(board, &selectedText, &native);
 	if (forceRectangular)
 		selectedText.rectangular = true;
 
@@ -1119,7 +1120,7 @@ bool ScintillaCocoa::Paste(bool forceRectangular, bool rtfOnly) {
 		NoteQu::State imported;
 		if ((!rtfOnly && NoteQu::ClipboardImport::readHTML(board, text, imported)) ||
 				NoteQu::ClipboardImport::readRTF(board, text, imported)) {
-			if (!hasText || selectedText.Empty())
+			if (selectedText.Empty())
 				selectedText.Copy(text, pdoc->dbcsCodePage, vs.styles[StyleDefault].characterSet, false, false);
 			selectedText.richSelection = std::move(imported);
 		}
@@ -1763,6 +1764,8 @@ bool ScintillaCocoa::GetPasteboardData(NSPasteboard *board, SelectionText *selec
 			CFStringGetBytes((CFStringRef)data, rangeAll, encoding, '?',
 					 false, NULL, 0, &usedLen);
 
+			if (!usedLen)
+				return false;
 			std::vector<UInt8> buffer(usedLen);
 
 			CFStringGetBytes((CFStringRef)data, rangeAll, encoding, '?',
@@ -1781,9 +1784,13 @@ bool ScintillaCocoa::GetPasteboardData(NSPasteboard *board, SelectionText *selec
 					[payload[@"format"] isKindOfClass:NSData.class] &&
 					[payload[@"text"] isEqual:[NSData dataWithBytes:dest.data() length:dest.size()]]) {
 					NSData *format = payload[@"format"];
+					NoteQu::State decoded;
 					if (format.length && NoteQu::decode(std::string(static_cast<const char *>(format.bytes), format.length),
-							selectedText->richSelection, dest.size()) && native)
-						*native = true;
+							decoded, dest.size()) && NoteQu::ClipboardImport::validBoundaries(decoded, dest)) {
+						selectedText->richSelection = std::move(decoded);
+						if (native)
+							*native = true;
+					}
 				}
 			}
 		}
