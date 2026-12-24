@@ -1,5 +1,13 @@
 # NoteQu modification notice
 
+## 2026-12-24 — Rich editing and single-file documents in 1.7.9
+
+Extended the shared Scintilla editor, native controls, and clipboard readers
+and writers with independent formatting resets, paragraph layout, nested
+lists, and paste options. Added versioned single-file storage on Windows
+and macOS, compatibility checks before saving, and native document exchange
+tests that compare the returned text, styles, links, lists, and file bytes.
+
 ## 2026-12-24 — Formatted paste on Windows and macOS
 
 Added HTML and RTF clipboard import to the Windows and Cocoa editors. Shared the HTML and spreadsheet style reader, mapped character ranges across Unicode and line ending conversions, and grouped each paste into one undo action. Added clipboard tests and preserved pasted link targets in macOS formatting companions. Preserve RTF color table values and Word highlights when importing through AppKit.

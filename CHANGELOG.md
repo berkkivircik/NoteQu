@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.9
 
 - Added individual and custom formatting resets, advanced character styles,
   paragraph controls, and editable multilevel lists to both native editors.
@@ -10,7 +10,7 @@
   native notes prompt before the first incompatible in-place save. Formatted
   plain files suggest a native copy, keeping the original intact.
 - Extended native regression tests and cross-platform document exchange checks.
-  The macOS runtime and cross-platform results require Apple Silicon runners.
+  Verified round trips between Windows and both macOS 15 and macOS 26.
 
 ## 1.7.8
 
