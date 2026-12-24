@@ -47,9 +47,14 @@
 #import "ScintillaView.h"
 #import "ScintillaCocoa.h"
 #import "PlatCocoa.h"
+#include "NoteQuLayout.h"
 
 using namespace Scintilla;
 using namespace Scintilla::Internal;
+
+bool Scintilla::Internal::richHighContrast() noexcept {
+	return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+}
 
 extern sptr_t scintilla_send_message(void *sci, unsigned int iMessage, uptr_t wParam, sptr_t lParam);
 

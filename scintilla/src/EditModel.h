@@ -106,6 +106,8 @@ public:
     bool metricsAnnotations = false;
     void InvalidateRichMetrics() noexcept { measuredRichRevision = uint64_t(-1); }
     void UpdateRichMetrics(const ViewStyle &vs);
+    unsigned StyleIndexAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept;
+    XYPOSITION CaretTopOffset(Sci::Position position, const ViewStyle &vs) const noexcept;
     const Style &StyleAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept;
     void EnsureRichLineY() const;
     LineMetrics MetricsForLine(Sci::Line line) const noexcept;

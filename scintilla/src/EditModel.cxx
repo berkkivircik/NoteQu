@@ -222,9 +222,14 @@ void EditModel::UpdateRichMetrics(const ViewStyle &vs) {
         auto start = pdoc->LineStart(line), end = pdoc->LineEnd(line);
         XYPOSITION ascent = 1, descent = 0;
         do {
-            const auto &style = vs.RenderStyle(vs.RenderIndex(pdoc->StyleIndexAt(start), pdoc->rich.at(start)));
-            ascent = std::max(ascent, style.ascent);
-            descent = std::max(descent, style.descent);
+            const auto index = vs.RenderIndex(pdoc->StyleIndexAt(start), pdoc->rich.at(start));
+            const auto &style = vs.RenderStyle(index);
+            const auto shift = vs.BaselineShift(index);
+            const auto &format = vs.RunFormat(index);
+            ascent = std::max(ascent, style.ascent - shift);
+            descent = std::max(descent, style.descent + shift);
+            if (style.underline && format.underlineStyle)
+                descent = std::max(descent, shift + 1 + 3 * vs.DecorationThickness(index));
         } while (++start < end);
         ascent = std::max(1.0, ascent + vs.extraAscent);
         descent = std::max(0.0, descent + vs.extraDescent);
@@ -277,8 +282,18 @@ int EditModel::MaximumLineHeight() const noexcept {
     return height;
 }
 
-const Style &EditModel::StyleAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept {
+unsigned EditModel::StyleIndexAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept {
     const auto line = pdoc->SciLineFromPosition(position);
     if (position > pdoc->LineStart(line) && position >= pdoc->LineEnd(line)) --position;
-    return vs.RenderStyle(vs.RenderIndex(pdoc->StyleIndexAt(position), pdoc->rich.at(position)));
+    return vs.RenderIndex(pdoc->StyleIndexAt(position), pdoc->rich.at(position));
+}
+
+const Style &EditModel::StyleAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept {
+    return vs.RenderStyle(StyleIndexAtCaret(position, vs));
+}
+
+XYPOSITION EditModel::CaretTopOffset(Sci::Position position, const ViewStyle &vs) const noexcept {
+    const auto index = StyleIndexAtCaret(position, vs);
+    const auto metrics = MetricsForLine(pdoc->SciLineFromPosition(position));
+    return std::max(0.0, metrics.ascent + vs.BaselineShift(index) - vs.RenderStyle(index).ascent);
 }

@@ -68,6 +68,7 @@
 #include "Selection.h"
 #include "PositionCache.h"
 #include "EditModel.h"
+#include "NoteQuLayout.h"
 #include "MarginView.h"
 #include "EditView.h"
 #include "ElapsedPeriod.h"
@@ -346,8 +347,9 @@ void LayoutSegments(IPositionCache *pCache,
 	LineLayout *ll,
 	const std::vector<TextSegment> &segments,
 	std::atomic<uint32_t> &nextIndex,
-	const bool textUnicode,
+	const int codePage,
 	const bool multiThreaded) {
+	const bool textUnicode = codePage == CpUtf8;
 	while (true) {
 		const uint32_t i = nextIndex.fetch_add(1, std::memory_order_acq_rel);
 		if (i >= segments.size()) {
@@ -377,7 +379,12 @@ void LayoutSegments(IPositionCache *pCache,
 				}
 				std::fill(positions, positions + ts.length, representationWidth);
 			} else {
-				if ((ts.length == 1) && (' ' == ll->chars[ts.start])) {
+				const auto &format = vstyle.RunFormat(styleSegment);
+				if (format.smallCaps || format.tracking) {
+					const auto result = measureRun({std::string_view(&ll->chars[ts.start], ts.length),
+						vstyle, styleSegment, codePage}, *surface);
+					std::copy(result.advances.begin(), result.advances.end(), positions);
+				} else if ((ts.length == 1) && (' ' == ll->chars[ts.start])) {
 					// Over half the segments are single characters and of these about half are space characters.
 					positions[0] = vstyle.RenderStyle(styleSegment).spaceWidth;
 				} else {
@@ -502,13 +509,13 @@ void EditView::LayoutLine(const EditModel &model, Surface *surface, const ViewSt
 
 			std::atomic<uint32_t> nextIndex = 0;
 
-			const bool textUnicode = CpUtf8 == model.pdoc->dbcsCodePage;
+			const int codePage = model.pdoc->dbcsCodePage;
 			const bool multiThreadedContext = (threads > 1) || callerMultiThreaded;
 			IPositionCache *pCache = posCache.get();
 
 			// If only 1 thread needed then use the main thread, else spin up multiple
-			RunThreads(threads, [pCache, surface, &vstyle, ll, &segments, &nextIndex, textUnicode, multiThreadedContext]() {
-				LayoutSegments(pCache, surface, vstyle, ll, segments, nextIndex, textUnicode, multiThreadedContext);
+			RunThreads(threads, [pCache, surface, &vstyle, ll, &segments, &nextIndex, codePage, multiThreadedContext]() {
+				LayoutSegments(pCache, surface, vstyle, ll, segments, nextIndex, codePage, multiThreadedContext);
 				});
 		}
 
@@ -1531,7 +1538,7 @@ void EditView::DrawCarets(Surface *surface, const EditModel &model, const ViewSt
 				XYPOSITION widthOverstrikeCaret;
 				PRectangle rcCaret = rcLine;
                 const auto &caretStyle = model.StyleAtCaret(posCaret.Position(), vsDraw);
-                rcCaret.top += std::max(0.0, vsDraw.maxAscent - caretStyle.ascent);
+                rcCaret.top += std::max(0.0, vsDraw.maxAscent + vsDraw.BaselineShift(model.StyleIndexAtCaret(posCaret.Position(), vsDraw)) - caretStyle.ascent);
                 rcCaret.bottom = std::min(rcLine.bottom, rcCaret.top + std::ceil(caretStyle.ascent + caretStyle.descent));
 
 				if (posCaret.Position() == model.pdoc->Length()) {   // At end of document
@@ -2126,8 +2133,7 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
 	// When lineHeight is odd, dotted indent guides are drawn offset by 1 on odd lines to join together.
 	const bool offsetGuide = (lineVisible & 1) && (vsDraw.lineHeight & 1);
 
-	// Same baseline used for all text
-	const XYPOSITION ybase = rcLine.top + vsDraw.maxAscent;
+	const XYPOSITION lineBase = rcLine.top + vsDraw.maxAscent;
 
 	// Foreground drawing loop
 	const BreakFinder::BreakFor breakFor = (((phasesDraw == PhasesDraw::One) && selBackDrawn) || vsDraw.SelectionTextDrawn())
@@ -2146,6 +2152,8 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
 		if (rcLine.Intersects(horizontal)) {
 			const PRectangle rcSegment = rcLine.WithHorizontalBounds(horizontal);
 			const int styleMain = ll->styles[i];
+			const auto &format = vsDraw.RunFormat(styleMain);
+			const auto ybase = lineBase + vsDraw.BaselineShift(styleMain);
 			ColourRGBA textFore = vsDraw.RenderStyle(styleMain).fore;
 			const Font *textFont = vsDraw.RenderStyle(styleMain).font.get();
 			// Hot-spot foreground
@@ -2183,8 +2191,9 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
 				}
 			}
 			const bool inLink = model.pdoc->rich.linkAt(iDoc) != nullptr;
-			if (inLink) {
-				const auto back = vsDraw.RenderStyle(styleMain).back;
+			if (inLink && !vsDraw.highContrast) {
+				const auto back = (format.mask & NoteQu::Highlight) ?
+					ColourRGBA::FromRGB(format.highlight) : vsDraw.RenderStyle(styleMain).back;
 				const int brightness = 299 * back.GetRed() + 587 * back.GetGreen() + 114 * back.GetBlue();
 				textFore = brightness < 128000 ? ColourRGBA(110, 180, 255) : ColourRGBA(5, 99, 193);
 			}
@@ -2254,7 +2263,24 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
 				// Normal text display
 				if (vsDraw.RenderStyle(styleMain).visible) {
 					const std::string_view text(&ll->chars[ts.start], i - ts.start + 1);
-					if (phasesDraw != PhasesDraw::One) {
+					const bool highlight = !vsDraw.highContrast && (format.mask & NoteQu::Highlight) &&
+						!(inSelection && vsDraw.selection.layer != Layer::OverText);
+					if (highlight || format.tracking || format.smallCaps) {
+						if (phasesDraw == PhasesDraw::One)
+							surface->FillRectangleAligned(rcSegment, textBack);
+						if (highlight) {
+							const auto &style = vsDraw.RenderStyle(styleMain);
+							PRectangle band = rcSegment;
+							band.top = std::max(band.top, ybase - style.capitalHeight - 1);
+							band.bottom = std::min(band.bottom, ybase + style.descent);
+							surface->FillRectangleAligned(band, ColourRGBA::FromRGB(format.highlight));
+						}
+						if (format.tracking || format.smallCaps)
+							drawRun({text, vsDraw, static_cast<unsigned>(styleMain), model.pdoc->dbcsCodePage},
+								*surface, rcSegment, ybase, &ll->positions[ts.start], textFore, false);
+						else
+							surface->DrawTextTransparent(rcSegment, textFont, ybase, text, textFore);
+					} else if (phasesDraw != PhasesDraw::One) {
 						surface->DrawTextTransparent(rcSegment, textFont,
 							ybase, text, textFore);
 					} else {
@@ -2311,20 +2337,24 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
 				}
 			}
             if (vsDraw.RenderStyle(styleMain).strike) {
-                PRectangle strikeRect=rcSegment;
-                strikeRect.top=ybase-vsDraw.RenderStyle(styleMain).capitalHeight/3;
-                strikeRect.bottom=strikeRect.top+1;
-                surface->FillRectangleAligned(strikeRect,textFore);
+                const auto thickness = vsDraw.DecorationThickness(styleMain);
+                PRectangle strikeRect = rcSegment;
+                strikeRect.top = ybase - vsDraw.RenderStyle(styleMain).capitalHeight / 3 -
+                    (format.doubleStrike ? thickness : 0);
+                strikeRect.bottom = strikeRect.top + thickness;
+                drawDecoration(*surface, strikeRect, textFore, format.doubleStrike ? 1 : 0);
             }
 			if (inLink || (inHotspot && vsDraw.hotspotUnderline) || vsDraw.RenderStyle(styleMain).underline) {
 				PRectangle rcUL = rcSegment;
 				rcUL.top = ybase + 1;
-				rcUL.bottom = ybase + 2;
+				rcUL.bottom = rcUL.top + vsDraw.DecorationThickness(styleMain);
+				rcUL.left = std::max(rcUL.left, rcLine.left);
+				rcUL.right = std::min(rcUL.right, rcLine.right);
 				ColourRGBA colourUnderline = textFore;
 				if (!inLink && inHotspot && vsDraw.hotspotUnderline) {
 					colourUnderline = vsDraw.ElementColour(Element::HotSpotActive).value_or(textFore);
 				}
-				surface->FillRectangleAligned(rcUL, colourUnderline);
+				drawDecoration(*surface, rcUL, colourUnderline, format.underline ? format.underlineStyle : 0);
 			}
 		} else if (horizontal.left > rcLine.right) {
 			break;
