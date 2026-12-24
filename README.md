@@ -56,7 +56,7 @@ For spreadsheets, NoteQu puts tabs between cells and line breaks between rows.
 You can undo the entire paste in one step. If the clipboard contains only plain
 text, NoteQu pastes it as is.
 
-### Rich editing in the development build
+### Rich editing in NoteQu 1.7.9
 
 The new commands are under **Edit > Formatting** on Windows and **Format** on
 macOS. Select part of a paragraph to change the selected characters. Paragraph
@@ -103,7 +103,7 @@ The Windows portable edition includes a redesigned toolbar and the following edi
 - Use English, Turkish, or Spanish interface translations; syntax highlighting
   support is independent of the interface language.
 
-### Single-file documents in the development build
+### Single-file documents in NoteQu 1.7.9
 
 New notes default to a single `.notequ` file. If you format a plain-text or
 code file, Save As suggests a native file with the same base name. The source

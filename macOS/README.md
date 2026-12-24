@@ -3,7 +3,7 @@
 The native macOS edition uses AppKit, Cocoa Scintilla, the shared NoteQu formatting
 engine, and Lexilla. It does not use Wine, Rosetta, Electron, or a web view.
 
-In NoteQu 1.7.8, **Command+V** preserves text formatting when you paste from
+In NoteQu 1.7.9, **Command+V** preserves text formatting when you paste from
 other apps. The editor also includes automatic lists, left-aligned wrapping tabs,
 a compact preferences window, and native equivalents for the Windows edition's
 editing and workbench commands. See FEATURE_PARITY.md and WINDOWS_COMMANDS.csv
@@ -36,7 +36,7 @@ are omitted. Press **Command+Z** once to undo the text and formatting together.
 NoteQu pastes plain text when the source provides no formatting, when the
 formatting does not match the copied text, or when you paste at multiple cursors.
 
-### Rich editing in the development build
+### Rich editing in NoteQu 1.7.9
 
 Use **Command+V** to paste. **Settings > Paste** offers Keep Source Formatting,
 Match Destination, Text Only, Paste Without Colors, and Paste Special. The
@@ -65,7 +65,7 @@ asks whether to save or discard unsaved changes. Snapshots run while you edit;
 an abrupt power failure can still lose edits since the last completed snapshot.
 Save important work to a document and maintain backups.
 
-The development build saves new notes in a single `.notequ` file shared with
+NoteQu saves new notes in a single `.notequ` file shared with
 Windows. Formatting a plain file brings up a native save suggestion that
 preserves the source. NoteQu reads matching legacy companions and leaves them
 in place. A version upgrade requires confirmation on the first incompatible
