@@ -472,7 +472,7 @@ inline bool style(Element &e, Attributes &attrs, const Rules &rules, size_t &rem
 }
 
 // Read CF_HTML without creating a browser, loading referenced resources or running scripts.
-inline bool html(View data, std::wstring_view plain, State &state) {
+inline bool html(View data, std::wstring_view plain, State &state, std::string *extract = nullptr) {
 	const auto start = data.find('<');
 	if (start == View::npos)
 		return false;
@@ -510,9 +510,15 @@ inline bool html(View data, std::wstring_view plain, State &state) {
 			const auto next = std::min(end, data.find('<', pos));
 			const auto from = std::max(pos, begin);
 			if (next > from) {
-				const auto text = wide(entities(data.substr(from, next-from)));
-				if (text.empty() || !builder.append(text, stack.back().format, stack.back().link))
-					return false;
+				const auto decoded = entities(data.substr(from, next-from));
+				if (extract) {
+					if (!trim(decoded).empty() || decoded.find_first_of("\r\n\t") == View::npos)
+						extract->append(decoded);
+				} else {
+					const auto text = wide(decoded);
+					if (text.empty() || !builder.append(text, stack.back().format, stack.back().link))
+						return false;
+				}
 			}
 			pos = next;
 			continue;
@@ -547,6 +553,18 @@ inline bool html(View data, std::wstring_view plain, State &state) {
 		if (closing)
 			tag.remove_prefix(1);
 		const auto name = lower(tag.substr(0, tag.find_first_of(" \t\r\n/")));
+		if (extract && open > begin) {
+			if (!closing && name == "br") {
+				*extract += '\n';
+			} else if (closing && (name == "td" || name == "th")) {
+				*extract += '\t';
+			} else if (closing && (name == "tr" || name == "div" || name == "p" || name == "li")) {
+				if (name == "tr" && !extract->empty() && extract->back() == '\t')
+					extract->pop_back();
+				if (!extract->empty() && extract->back() != '\n')
+					*extract += '\n';
+			}
+		}
 		if (closing) {
 			for (size_t n = stack.size()-1; n > 0; --n) {
 				if (stack[n].tag == name) {
@@ -577,7 +595,27 @@ inline bool html(View data, std::wstring_view plain, State &state) {
 			return false;
 		stack.push_back(std::move(element));
 	}
+	if (extract) {
+		if (!extract->empty() && extract->back() == '\n')
+			extract->pop_back();
+		return !extract->empty() && extract->find('\0') == std::string::npos &&
+			Scintilla::Internal::UTF8IsValid(*extract);
+	}
 	return builder.finish(state);
+}
+
+// A pasteboard without a plain-text flavor needs its own visible text first.
+// Reuse the same inert tokenizer for extraction and for matching attributes.
+inline bool htmlOnly(View source, std::string &text, State &state) {
+	std::string extracted;
+	if (!html(source, {}, state, &extracted))
+		return false;
+	State imported;
+	if (html(source, wide(extracted), imported) && !toUtf8Offsets(imported, extracted))
+		return false;
+	state = std::move(imported);
+	text = std::move(extracted);
+	return true;
 }
 
 } // namespace NoteQu::ClipboardImport

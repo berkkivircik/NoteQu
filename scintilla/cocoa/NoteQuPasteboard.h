@@ -97,9 +97,9 @@ inline bool readRTF(NSPasteboard *board, std::string &text, State &state) {
 	}
 }
 
-inline bool readHTML(NSPasteboard *board, const std::string &text, State &state) {
+inline bool readHTML(NSPasteboard *board, std::string &text, State &state) {
 	NSData *data = [board dataForType:NSPasteboardTypeHTML];
-	if (!data.length || data.length > maxBytes || text.empty())
+	if (!data.length || data.length > maxBytes)
 		return false;
 	// Use the pasteboard's string decoder for UTF-16 HTML from Office.
 	NSString *markup = [board stringForType:NSPasteboardTypeHTML];
@@ -107,6 +107,8 @@ inline bool readHTML(NSPasteboard *board, const std::string &text, State &state)
 	if (!encoded.length || encoded.length > maxBytes)
 		return false;
 	View source(static_cast<const char *>(encoded.bytes), encoded.length);
+	if (text.empty())
+		return htmlOnly(source, text, state);
 	State imported;
 	if (!html(source, wide(text), imported) || !toUtf8Offsets(imported, text))
 		return false;

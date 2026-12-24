@@ -1089,7 +1089,7 @@ bool ScintillaCocoa::CanPaste() {
 
 	NSPasteboard *board = NSPasteboard.generalPasteboard;
 	return [board availableTypeFromArray:@[ScintillaRecPboardType, NSPasteboardTypeString,
-		NSPasteboardTypeRTF]] != nil;
+		NSPasteboardTypeHTML, NSPasteboardTypeRTF]] != nil;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -1119,7 +1119,7 @@ bool ScintillaCocoa::Paste(bool forceRectangular, bool rtfOnly) {
 		NoteQu::State imported;
 		if ((!rtfOnly && NoteQu::ClipboardImport::readHTML(board, text, imported)) ||
 				NoteQu::ClipboardImport::readRTF(board, text, imported)) {
-			if (!hasText)
+			if (!hasText || selectedText.Empty())
 				selectedText.Copy(text, pdoc->dbcsCodePage, vs.styles[StyleDefault].characterSet, false, false);
 			selectedText.richSelection = std::move(imported);
 		}

@@ -104,6 +104,12 @@ static NSData *Sample();
         Send(view, SCI_PASTE);
         Check([view.string isEqual:@"Word"] && !State(view).runs.empty(), "paste directly from RTF-only clipboard");
         SetText(view, NSData.data);
+        external(nil, @"<div><b>Only</b><br><i>HTML</i></div>");
+        Check(Send(view, SCI_CANPASTE), "HTML-only paste is enabled");
+        Send(view, SCI_PASTE);
+        Check([view.string isEqual:@"Only\nHTML"] && State(view).runs.size() == 2,
+              "HTML-only paste extracts visible text without loading resources");
+        SetText(view, NSData.data);
         external(@"safe", @"<b>conflict</b>");
         Send(view, SCI_PASTE);
         Check([view.string isEqual:@"safe"] && State(view).runs.empty(), "conflicting markup falls back to plain text");
