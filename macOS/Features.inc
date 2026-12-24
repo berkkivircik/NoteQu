@@ -335,11 +335,8 @@ static BOOL StringMacroMessage(unsigned message) {
     if (!data || !NXWrite(data, panel.URL.path, &error)) Alert(error.localizedDescription);
 }
 - (void)copyRichText:(id)sender {
-    NSAttributedString *all = [self formattedDocument]; NSRange range = self.current.editor.selectedRange;
-    if (NSMaxRange(range) > all.length) return;
-    NSAttributedString *text = [all attributedSubstringFromRange:range];
-    NSData *rtf = [text dataFromRange:NSMakeRange(0, text.length) documentAttributes:@{NSDocumentTypeDocumentAttribute:NSRTFTextDocumentType} error:nil];
-    NSPasteboard *board = NSPasteboard.generalPasteboard; [board clearContents]; [board setString:text.string forType:NSPasteboardTypeString]; if (rtf) [board setData:rtf forType:NSPasteboardTypeRTF];
+    // The editor exports a single clipped selection, including links and lists.
+    Send(self.current.editor, SCI_COPY);
 }
 - (void)printDocument:(id)sender {
     NSPrintInfo *info = [NSPrintInfo.sharedPrintInfo copy]; info.horizontalPagination = NSPrintingPaginationModeFit;
