@@ -2,8 +2,14 @@
 
 ## 1.7.8
 
-- On Windows, press Ctrl+V to keep character formatting when pasting from websites, Word, Excel, and other applications that provide HTML or RTF. On macOS, use Command+V.
-- Paste mixed fonts, sizes, text and background colors, bold, italic, underline, strikethrough, and supported web links. Spreadsheet cells use tabs and line breaks. Undo restores the previous content and formatting in one step.
+- Paste now preserves formatting on both Windows and macOS. Use **Ctrl+V** on
+  Windows or **Command+V** on macOS to paste from websites, Word, Excel, and
+  other apps that provide HTML or RTF.
+- Keep fonts, sizes, text and background colors, bold, italic, underline,
+  strikethrough, and supported web links. Spreadsheet cells retain their text
+  formatting, with tabs between cells and line breaks between rows.
+- Undo the pasted text and its formatting in one step.
+- Verified the in-app upgrade from 1.7.7 to 1.7.8 on Windows, macOS 15, and macOS 26.
 
 ## 1.7.7
 
