@@ -1741,6 +1741,10 @@ static NSCursor *cursorFromEnum(Window::Cursor cursor) {
 
 //--------------------------------------------------------------------------------------------------
 
+- (BOOL) pasteRTF {
+	return self.backend->Paste(false, true);
+}
+
 - (SCIContentView *) content {
 	return mContent;
 }

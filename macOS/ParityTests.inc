@@ -38,6 +38,82 @@ static NSData *Sample();
     NSStringEncoding turkish=CFStringConvertEncodingToNSStringEncoding(CFStringConvertWindowsCodepageToEncoding(1254));NSData *encoded=[@"Türkçe İstanbul" dataUsingEncoding:turkish allowLossyConversion:NO];Check([[[NSString alloc]initWithData:encoded encoding:turkish] isEqual:@"Türkçe İstanbul"],"Turkish legacy encoding round trip is lossless");
     Check([@"📝" dataUsingEncoding:turkish allowLossyConversion:NO]==nil,"unrepresentable legacy characters reject conversion");
     SetText(view,[@"Rich café" dataUsingEncoding:NSUTF8StringEncoding]);Bold24(view);Send(view,SCI_SETSEL,0,Send(view,SCI_GETLENGTH));[self copyRichText:nil];SetText(view,NSData.data);[self pasteRich:TestCommand(0)];Check([view.string isEqual:@"Rich café"]&&!State(view).runs.empty(),"RTF paste preserves Unicode and inline formatting");Send(view,SCI_UNDO);Check(Text(view).length==0,"RTF text and formatting undo together");
+    {
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        auto external = [&](NSString *text, NSString *markup) {
+            [board clearContents];
+            if (text) [board setString:text forType:NSPasteboardTypeString];
+            if (markup) [board setString:markup forType:NSPasteboardTypeHTML];
+        };
+        Send(view, SCI_SETEOLMODE, SC_EOL_LF);
+        SetText(view, [@"xy" dataUsingEncoding:NSUTF8StringEncoding]);
+        Send(view, SCI_SETSEL, 1, 2);
+        external(@"Ş&😀\r\nLink", @"<span style=\"font:italic bold 24px Helvetica;color:rgb(12,34,56);"
+            "background-color:#fed\"><u>&#350;&amp;</u><s>&#x1f600;</s></span><br>"
+            "<a href='https://example.org/?a=1&amp;b=2'>Link</a>");
+        [self.window makeFirstResponder:view.content];
+        [self paste:nil];
+        auto pasted = State(view);
+        Check([view.string isEqual:@"xŞ&😀\nLink"] && pasted.runs.size() == 2,
+              "standard Paste keeps web Unicode and replaces selection");
+        auto first = pasted.formats[pasted.runs.front().style];
+        Check(first.bold && first.italic && first.underline && first.family == "Helvetica" &&
+              first.size == 1800 && first.fore == 0x38220c && first.back == 0xddeeff &&
+              pasted.runs[0].start == 1 && pasted.runs[0].end == 4 && pasted.runs[1].end == 8 &&
+              pasted.formats[pasted.runs[1].style].strike, "HTML styles use UTF-8 byte ranges");
+        Check(pasted.links.size() == 1 && pasted.links[0] == NoteQu::Link{9,13,"https://example.org/?a=1&b=2"},
+              "pasted web links follow line ending conversion");
+        NoteQu::State saved;
+        Check(NXReadCompanion(NXCompanion(Text(view), pasted), Text(view), saved) &&
+              saved.links == pasted.links && saved.runs.size() == 2, "paste survives session and companion encoding");
+        Send(view, SCI_UNDO);
+        Check([view.string isEqual:@"xy"] && State(view).runs.empty() && State(view).links.empty(),
+              "one undo restores the original selection text and formatting");
+        Send(view, SCI_REDO);
+        Check(State(view).links == pasted.links && State(view).runs == pasted.runs, "redo restores all pasted ranges");
+        Send(view, SCI_SELECTALL);
+        Send(view, SCI_COPY);
+        [board setString:@"<b>xŞ&amp;😀<br>Link</b>" forType:NSPasteboardTypeHTML];
+        SetText(view, NSData.data);
+        Send(view, SCI_PASTE);
+        Check(State(view).links == pasted.links && State(view).runs.size() == 2, "native copy takes precedence over HTML");
+        SetText(view, NSData.data);
+        external(@"A\tB\r\nC\tD\r\n", @"<style>td{font-family:Helvetica;font-size:11pt;}"
+            ".xl65{color:#f00;background:yellow;font-weight:700}</style><table>"
+            "<tr><td class=xl65>A</td><td>B</td></tr><tr><td>C</td><td class=xl65>D</td></tr></table>");
+        Send(view, SCI_PASTE);
+        auto cells = State(view);
+        Check([view.string isEqual:@"A\tB\nC\tD\n"] && cells.runs.size() == 4 && cells.runs[3].start == 6 &&
+              cells.formats[cells.runs[3].style].back == 0xffff && cells.formats[cells.runs[0].style].bold &&
+              !cells.formats[cells.runs[1].style].bold, "Excel cell styles preserve tabs and rows");
+        SetText(view, NSData.data);
+        external(@"Word", @"<b>incorrect</b>");
+        NSData *rtf = [@"{\\rtf1\\ansi{\\fonttbl{\\f0 Helvetica;}}{\\colortbl;\\red16\\green32\\blue48;"
+            "\\red255\\green255\\blue0;}\\f0\\fs33\\b\\i\\ul\\strike\\cf1\\highlight2 Word}" dataUsingEncoding:NSASCIIStringEncoding];
+        [board setData:rtf forType:NSPasteboardTypeRTF];
+        Send(view, SCI_PASTE);
+        auto word = State(view);
+        Check([view.string isEqual:@"Word"] && !word.runs.empty(), "RTF fallback after conflicting HTML");
+        auto wf = word.formats[word.runs.front().style];
+        Check(wf.bold && wf.italic && wf.underline && wf.strike && wf.size == 1650 &&
+              wf.fore == 0x302010 && wf.back == 0xffff, "RTF keeps point size, colors and font traits");
+        SetText(view, NSData.data);
+        external(nil, nil);
+        [board setData:rtf forType:NSPasteboardTypeRTF];
+        Check(Send(view, SCI_CANPASTE), "RTF-only paste is enabled");
+        Send(view, SCI_PASTE);
+        Check([view.string isEqual:@"Word"] && !State(view).runs.empty(), "paste directly from RTF-only clipboard");
+        SetText(view, NSData.data);
+        external(@"safe", @"<b>conflict</b>");
+        Send(view, SCI_PASTE);
+        Check([view.string isEqual:@"safe"] && State(view).runs.empty(), "conflicting markup falls back to plain text");
+        Send(view, SCI_SETREADONLY, 1);
+        external(@"blocked", @"<u>blocked</u>");
+        Send(view, SCI_PASTE);
+        Check([view.string isEqual:@"safe"] && State(view).runs.empty(), "read-only editor rejects formatted paste");
+        Send(view, SCI_SETREADONLY, 0);
+        SetText(view, NSData.data);
+    }
     NXRunTool *runner=[NXRunTool new];
     Check([runner launchCommand:@"printf '%s|%s' \"$NOTEQU_SELECTION\" \"$NOTEX_SELECTION\""
                     environment:@{@"NOTEQU_SELECTION":@"$(not-a-command); café"} error:&error],
