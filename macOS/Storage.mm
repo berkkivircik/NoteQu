@@ -63,6 +63,7 @@ BOOL NXOwnedCompanion(NSData *bytes) {
 }
 NSData *NXCompanion(NSData *text, const NoteQu::State &state) {
     NoteQu::State compact;
+    compact.links = state.links;
     for (auto run : state.runs) {
         const auto &format = state.formats.at(run.style);
         auto found = std::find(compact.formats.begin(), compact.formats.end(), format);

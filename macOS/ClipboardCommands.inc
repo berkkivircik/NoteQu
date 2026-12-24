@@ -20,16 +20,11 @@
 - (void)pasteRich:(id)sender {
     ScintillaView *view=self.current.editor;if(Send(view,SCI_GETREADONLY))return;
     if([sender tag]){NSString *html=[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeHTML];if(html)NXReplaceRange(view,Send(view,SCI_GETSELECTIONSTART),Send(view,SCI_GETSELECTIONEND),html);else NSBeep();return;}
-    NSData *data=[NSPasteboard.generalPasteboard dataForType:NSPasteboardTypeRTF];if(!data||data.length>16*1024*1024){Alert(@"The clipboard does not contain RTF text smaller than 16 MB.");return;}
-    NSAttributedString *rich=[[NSAttributedString alloc]initWithRTF:data documentAttributes:nil];if(!rich){Alert(@"The clipboard's RTF data could not be read.");return;}
-    auto start=Send(view,SCI_GETSELECTIONSTART),end=Send(view,SCI_GETSELECTIONEND);Send(view,SCI_BEGINUNDOACTION);NXReplaceRange(view,start,end,rich.string);
-    [rich enumerateAttributesInRange:NSMakeRange(0,rich.length) options:0 usingBlock:^(NSDictionary *attributes,NSRange range,BOOL *stop){
-        NoteQu::Change change;change.start=start+[[rich.string substringToIndex:range.location] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];change.end=change.start+[[rich.string substringWithRange:range] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-        NSFont *font=attributes[NSFontAttributeName];if(font){auto traits=[NSFontManager.sharedFontManager traitsOfFont:font];change.fields|=NoteQu::Family|NoteQu::Size|NoteQu::Bold|NoteQu::Italic;change.value.family=font.familyName.UTF8String;change.value.size=lround(std::clamp<double>(font.pointSize,6,96)*100);change.value.bold=(traits&NSBoldFontMask)!=0;change.value.italic=(traits&NSItalicFontMask)!=0;}
-        change.fields|=NoteQu::Underline|NoteQu::Strike;change.value.underline=[attributes[NSUnderlineStyleAttributeName] integerValue]!=0;change.value.strike=[attributes[NSStrikethroughStyleAttributeName] integerValue]!=0;
-        for(NSString *key in @[NSForegroundColorAttributeName,NSBackgroundColorAttributeName]){NSColor *color=[attributes[key] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];if(color){unsigned rgb=(unsigned)lround(color.redComponent*255)|((unsigned)lround(color.greenComponent*255)<<8)|((unsigned)lround(color.blueComponent*255)<<16);if([key isEqual:NSForegroundColorAttributeName]){change.fields|=NoteQu::Fore;change.value.fore=rgb;}else{change.fields|=NoteQu::Highlight;change.value.highlight=rgb;}}}
-        change.value.mask=change.fields;Send(view,NoteQu::ApplyFormat,0,reinterpret_cast<sptr_t>(&change));
-    }];Send(view,SCI_ENDUNDOACTION);[self tick:nil];
+    if (![view pasteRTF]) {
+        Alert(@"Select a single insertion point or text range and copy valid RTF text up to 16 MB.");
+        return;
+    }
+    [self tick:nil];
 }
 - (void)customizeContextMenu:(id)sender {[self.contextLayout customizeForWindow:self.window];}
 - (void)buildClipboardMenus {

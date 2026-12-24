@@ -143,6 +143,85 @@ int main() {
     send(SCI_SETCODEPAGE, SC_CP_UTF8);
     send(SCI_SETMODEVENTMASK, NPP_SCINTILLA_MODEVENTMASK);
     {
+      auto pasteExternal = [&](const std::wstring &plain, const wchar_t *flavor, const std::string &data) {
+        if (!OpenClipboard(parent))
+          throw std::runtime_error("open external clipboard");
+        EmptyClipboard();
+        auto put = [](UINT type, const void *bytes, size_t length) {
+          auto handle = GlobalAlloc(GMEM_MOVEABLE, length);
+          memcpy(GlobalLock(handle), bytes, length);
+          GlobalUnlock(handle);
+          SetClipboardData(type, handle);
+        };
+        put(CF_UNICODETEXT, plain.c_str(), (plain.size() + 1) * sizeof(wchar_t));
+        put(RegisterClipboardFormatW(flavor), data.c_str(), data.size() + 1);
+        CloseClipboard();
+        send(SCI_PASTE);
+      };
+      reset("xy");
+      send(SCI_SETSEL, 1, 2);
+      send(SCI_SETEOLMODE, SC_EOL_LF);
+      pasteExternal(L"\u015e&\U0001f600\r\nLink", L"HTML Format",
+          "Version:1.0\r\nStartHTML:-1\r\nEndHTML:-1\r\n<html><body><!--StartFragment-->"
+          "<span style=\"font:italic bold 24px 'Segoe UI';color:rgb(12, 34, 56);"
+          "background-color:#fed\"><u>&#350;&amp;</u><s>&#x1f600;</s></span><br>"
+          "<a href='https://example.org/?a=1&amp;b=2'>Link</a><!--EndFragment--></body></html>");
+      auto first = query(1, 4).value;
+      check(text() == "x\xc5\x9e&\xf0\x9f\x98\x80\nLink" && first.bold && first.italic &&
+            first.underline && !first.strike && first.family == "Segoe UI" && first.size == 1800 &&
+            first.fore == RGB(12, 34, 56) && first.back == RGB(255, 238, 221),
+            "web clipboard keeps nested styles and Unicode text");
+      NoteQu::Link webLink;
+      send(NoteQu::GetLink, 9, reinterpret_cast<LPARAM>(&webLink));
+      check(query(4, 8).value.strike && !query(4, 8).value.underline &&
+            webLink == NoteQu::Link{9, 13, "https://example.org/?a=1&b=2"},
+            "HTML link and strike follow UTF-8 and LF conversion");
+      send(SCI_UNDO);
+      check(text() == "xy" && !send(NoteQu::HasLinks), "one undo reverses the entire web paste");
+      send(SCI_REDO);
+      check(query(1, 4).value == first && send(NoteQu::HasLinks), "redo restores web styles and link");
+      reset("");
+      pasteExternal(L"A\tB\r\nC\tD\r\n", L"HTML Format",
+          "<html><head><style><!--td {font-family:Calibri; font-size:11.0pt;}"
+          ".xl65 {color:#ff0000; background:yellow; font-weight:700;}--></style></head>"
+          "<body><table><!--StartFragment--><tr><td class=xl65>A</td><td>B</td></tr>\r\n"
+          "<tr><td>C</td><td class=xl65>D</td></tr><!--EndFragment--></table></body></html>");
+      check(text() == "A\tB\nC\tD\n" && query(0, 1).value.bold && !query(2, 3).value.bold &&
+            query(2, 3).value.family == "Calibri" && query(6, 7).value.size == 1100 &&
+            query(6, 7).value.fore == RGB(255, 0, 0) && query(6, 7).value.back == RGB(255, 255, 0),
+            "Excel style sheet and cell formats follow tab-separated values");
+      reset("");
+      pasteExternal(L"Word test", L"Rich Text Format",
+          R"({\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red16\green32\blue48;\red255\green255\blue0;}\f0\fs33\b\i\ul\cf1\highlight2 Word\b0\i0\ulnone\highlight0\strike  test})");
+      first = query(0, 4).value;
+      check(text() == "Word test" && first.family == "Arial" && first.size == 1650 &&
+            first.bold && first.italic && first.underline && first.fore == RGB(16, 32, 48) &&
+            (first.back == RGB(255, 255, 0) || first.highlight == RGB(255, 255, 0)) &&
+            query(5, 9).value.strike && !query(5, 9).value.bold, "RTF clipboard keeps Word character runs");
+      reset("");
+      pasteExternal(L"safe", L"HTML Format", "<b>something else</b>");
+      check(text() == "safe" && !query(0, 4).value.mask, "mismatched HTML falls back to original text");
+      reset("");
+      pasteExternal(L"Top\r\nNext", L"HTML Format",
+          "<b>Top\r</b><a href='javascript:alert(1)'><i>Next</i></a>");
+      check(text() == "Top\nNext" && query(0, 3).value.bold && query(4, 8).value.italic &&
+            !send(NoteQu::HasLinks), "CRLF boundaries preserve later styles and ignore non-web links");
+      reset("");
+      pasteExternal(L"Title", L"HTML Format",
+          "<h2><mark style='background-color:#ff7700'><em>Title</em></mark></h2>");
+      first = query(0, 5).value;
+      check(first.bold && first.italic && first.size == 1800 &&
+            first.back == RGB(255, 119, 0) && !(first.mask & NoteQu::Highlight),
+            "heading and custom mark background preserve the supplied color without tinting");
+      reset("");
+      pasteExternal(L"A B", L"HTML Format",
+          "<span style='font-family:&quot;Times New Roman&quot;;color:#123456'>"
+          "<b>A</b>&nbsp;<i>B</i></span>");
+      check(query(0, 1).value.family == "Times New Roman" && query(2, 3).value.italic &&
+            query(2, 3).value.fore == RGB(18, 52, 86), "inherited web font and nonbreaking space");
+      send(SCI_SETEOLMODE, SC_EOL_CRLF);
+    }
+    {
       reset("ab\xc3\xa9" "cdef");
       const NoteQu::Link link{2, 6, "https://example.test/%2F?q=\xc3\xa9#part"};
       auto applyLink = [&](const NoteQu::Link &value) {

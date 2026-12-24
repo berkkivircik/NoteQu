@@ -107,7 +107,7 @@ private:
 
 	bool enteredSetScrollingSize;
 
-	bool GetPasteboardData(NSPasteboard *board, SelectionText *selectedText);
+	bool GetPasteboardData(NSPasteboard *board, SelectionText *selectedText, bool *native = nullptr);
 	void SetPasteboardData(NSPasteboard *board, const SelectionText &selectedText);
 	Sci::Position TargetAsUTF8(char *text) const;
 	Sci::Position EncodedFromUTF8(const char *utf8, char *encoded) const;
@@ -182,7 +182,7 @@ public:
 	void Copy() override;
 	bool CanPaste() override;
 	void Paste() override;
-	void Paste(bool rectangular);
+	bool Paste(bool rectangular, bool rtfOnly = false);
 	void CTPaint(void *gc, NSRect rc);
 	void CallTipMouseDown(NSPoint pt);
 	void CreateCallTipWindow(PRectangle rc) override;

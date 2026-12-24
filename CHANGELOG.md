@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.8
+
+- On Windows, press Ctrl+V to keep character formatting when pasting from websites, Word, Excel, and other applications that provide HTML or RTF. On macOS, use Command+V.
+- Paste mixed fonts, sizes, text and background colors, bold, italic, underline, strikethrough, and supported web links. Spreadsheet cells use tabs and line breaks. Undo restores the previous content and formatting in one step.
+
 ## 1.7.7
 
 - On Windows, select text and press Ctrl+K to attach a web link. Ctrl+click opens the address. Right-click the linked text to edit or remove its target. The command is available in Settings > Shortcut Mapper.

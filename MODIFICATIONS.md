@@ -1,5 +1,9 @@
 # NoteQu modification notice
 
+## 2026-12-24 — Formatted paste on Windows and macOS
+
+Added HTML and RTF clipboard import to the Windows and Cocoa editors. Shared the HTML and spreadsheet style reader, mapped character ranges across Unicode and line ending conversions, and grouped each paste into one undo action. Added clipboard tests and preserved pasted link targets in macOS formatting companions.
+
 ## 2026-12-02 — Embedded links on Windows
 
 Added link range tracking, rendering, editing, and undo to the Windows editor. Added a single-file document format and integrated it with Save As, reload, and session recovery.

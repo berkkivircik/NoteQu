@@ -1464,6 +1464,46 @@ void Document::RichChanged() {
     change.token=0x4e505046;NotifyModified(change);
 }
 
+// A paste can contain thousands of runs. Record one formatting snapshot for the whole insertion.
+void Document::ApplyPastedFormat(Sci::Position start, Sci::Position end, const NoteQu::State &pasted) {
+	if (cb.IsReadOnly() || start < 0 || end <= start || end > LengthNoExcept())
+		return;
+	if ((!pasted.runs.empty() && pasted.runs.back().end > end-start) ||
+		(!pasted.links.empty() && pasted.links.back().end > end-start))
+		return;
+	for (const auto &link : pasted.links) {
+		for (const auto offset : {link.start, link.end}) {
+			const auto pos = start + static_cast<Sci::Position>(offset);
+			if (MovePositionOutsideChar(pos, 1, true) != pos)
+				return;
+		}
+	}
+	NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links};
+	rich.apply({start, end, {}});
+	rich.applyLink({start, end, {}});
+	std::vector<unsigned> styles(pasted.formats.size());
+	auto &runs = rich.state.runs;
+	const auto firstNew = runs.size();
+	for (const auto &run : pasted.runs) {
+		auto &id = styles[run.style];
+		if (!id)
+			id = rich.intern(pasted.formats[run.style]);
+		if (id)
+			runs.push_back({start + run.start, start + run.end, id});
+	}
+	std::inplace_merge(runs.begin(), runs.begin() + firstNew, runs.end(),
+		[](const NoteQu::Run &a, const NoteQu::Run &b) { return a.start < b.start; });
+	rich.normalize();
+	auto &links = rich.state.links;
+	const auto firstLink = links.size();
+	for (const auto &link : pasted.links)
+		links.push_back({start + link.start, start + link.end, link.target});
+	std::inplace_merge(links.begin(), links.begin() + firstLink, links.end(),
+		[](const NoteQu::Link &a, const NoteQu::Link &b) { return a.start < b.start; });
+	if (before.runs != runs || before.links != links)
+		RecordRichChange(std::move(before));
+}
+
 bool Document::ApplyRichFormat(const NoteQu::Change& change) {
     CheckReadOnly();
     if (change.fields > NoteQu::All || change.value.mask > NoteQu::All || change.value.family.size()>256 || change.value.size<600 || change.value.size>9600) return false;

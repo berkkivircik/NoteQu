@@ -101,6 +101,7 @@ extern NSString *const SCIUpdateUINotification;
 - (NSString *) string;
 - (void) setString: (NSString *) aString;
 - (void) insertText: (id) aString;
+- (BOOL) pasteRTF;
 - (void) setEditable: (BOOL) editable;
 - (BOOL) isEditable;
 - (NSRange) selectedRange;

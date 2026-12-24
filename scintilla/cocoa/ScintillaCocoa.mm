@@ -43,6 +43,7 @@
 #import "ScintillaView.h"
 #import "ScintillaCocoa.h"
 #import "PlatCocoa.h"
+#include "NoteQuPasteboard.h"
 
 using namespace Scintilla;
 using namespace Scintilla::Internal;
@@ -1086,7 +1087,9 @@ bool ScintillaCocoa::CanPaste() {
 	if (!Editor::CanPaste())
 		return false;
 
-	return GetPasteboardData([NSPasteboard generalPasteboard], NULL);
+	NSPasteboard *board = NSPasteboard.generalPasteboard;
+	return [board availableTypeFromArray:@[ScintillaRecPboardType, NSPasteboardTypeString,
+		NSPasteboardTypeHTML, NSPasteboardTypeRTF]] != nil;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -1100,40 +1103,66 @@ void ScintillaCocoa::Paste() {
 /**
  * Pastes data from the paste board into the editor.
  */
-void ScintillaCocoa::Paste(bool forceRectangular) {
+bool ScintillaCocoa::Paste(bool forceRectangular, bool rtfOnly) {
+	if (pdoc->IsReadOnly())
+		return false;
+	NSPasteboard *board = NSPasteboard.generalPasteboard;
 	SelectionText selectedText;
-	bool ok = GetPasteboardData([NSPasteboard generalPasteboard], &selectedText);
+	bool native = false;
+	if (!rtfOnly)
+		GetPasteboardData(board, &selectedText, &native);
 	if (forceRectangular)
-		selectedText.rectangular = forceRectangular;
+		selectedText.rectangular = true;
 
-	if (!ok || selectedText.Empty())
-		// No data or no flavor we support.
-		return;
-
-	{
-		UndoGroup ug(pdoc);
-		const bool richPaste = !selectedText.rectangular && sel.Count() == 1;
-		ClearSelection(false);
-		const auto start = sel.MainCaret();
-		auto mapOffset = [&](NoteQu::Position offset) -> Sci::Position {
-			const auto prefix = selectedText.AsView().substr(0, static_cast<size_t>(offset));
-			return convertPastes ? Document::TransformLineEnds(prefix, pdoc->eolMode).size() : offset;
-		};
-		InsertPasteShape(selectedText.AsView(),
-				 selectedText.rectangular ? PasteShape::rectangular : PasteShape::stream);
-		if (richPaste && sel.MainCaret() - start == mapOffset(selectedText.Length())) {
-			NoteQu::Change clear; clear.start = start; clear.end = sel.MainCaret();
-			pdoc->ApplyRichFormat(clear);
-			for (auto run : selectedText.richSelection.runs) {
-				NoteQu::Change change; change.start = start + mapOffset(run.start); change.end = start + mapOffset(run.end);
-				change.value = selectedText.richSelection.formats[run.style];
-				pdoc->ApplyRichFormat(change);
-			}
+	const bool stream = !selectedText.rectangular && sel.Count() == 1 && !sel.IsRectangular();
+	if (!native && stream && IsUnicodeMode() && selectedText.Length() <= NoteQu::ClipboardImport::maxBytes) {
+		std::string text(selectedText.AsView());
+		NoteQu::State imported;
+		if ((!rtfOnly && NoteQu::ClipboardImport::readHTML(board, text, imported)) ||
+				NoteQu::ClipboardImport::readRTF(board, text, imported)) {
+			if (selectedText.Empty())
+				selectedText.Copy(text, pdoc->dbcsCodePage, vs.styles[StyleDefault].characterSet, false, false);
+			selectedText.richSelection = std::move(imported);
 		}
 	}
+	if (selectedText.Empty())
+		return false;
 
+	const auto text = selectedText.AsView();
+	auto &state = selectedText.richSelection;
+	if (stream && convertPastes) {
+		// Remap sorted, disjoint ranges once per list, including link-only labels.
+		auto convert = [&](auto &ranges) {
+			size_t cursor = 0;
+			NoteQu::Position bytes = 0;
+			auto advance = [&](NoteQu::Position &offset) {
+				const auto next = static_cast<size_t>(offset);
+				bytes += Document::TransformLineEnds(text.substr(cursor, next-cursor), pdoc->eolMode).size();
+				cursor = next;
+				offset = bytes;
+			};
+			for (auto &range : ranges) {
+				advance(range.start);
+				advance(range.end);
+			}
+		};
+		convert(state.runs);
+		convert(state.links);
+	}
+	{
+		UndoGroup ug(pdoc);
+		ClearSelection(false);
+		const auto start = sel.MainCaret();
+		InsertPasteShape(text, selectedText.rectangular ? PasteShape::rectangular : PasteShape::stream);
+		if (stream) {
+			const auto length = convertPastes ? Document::TransformLineEnds(text, pdoc->eolMode).size() : text.size();
+			if (sel.MainCaret() - start == static_cast<Sci::Position>(length))
+				pdoc->ApplyPastedFormat(start, sel.MainCaret(), state);
+		}
+	}
 	Redraw();
 	EnsureCaretVisible();
+	return true;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -1718,10 +1747,12 @@ void ScintillaCocoa::SetPasteboardData(NSPasteboard *board, const SelectionText 
 /**
  * Helper method to retrieve the best fitting alternative from the general pasteboard.
  */
-bool ScintillaCocoa::GetPasteboardData(NSPasteboard *board, SelectionText *selectedText) {
+bool ScintillaCocoa::GetPasteboardData(NSPasteboard *board, SelectionText *selectedText, bool *native) {
 	NSArray *supportedTypes = @[ScintillaRecPboardType,
 				    NSPasteboardTypeString];
 	NSString *bestType = [board availableTypeFromArray: supportedTypes];
+	if (!bestType)
+		return false;
 	NSString *data = [board stringForType: bestType];
 
 	if (data != nil) {
@@ -1733,12 +1764,14 @@ bool ScintillaCocoa::GetPasteboardData(NSPasteboard *board, SelectionText *selec
 			CFStringGetBytes((CFStringRef)data, rangeAll, encoding, '?',
 					 false, NULL, 0, &usedLen);
 
+			if (!usedLen)
+				return false;
 			std::vector<UInt8> buffer(usedLen);
 
 			CFStringGetBytes((CFStringRef)data, rangeAll, encoding, '?',
 					 false, buffer.data(), usedLen, NULL);
 
-			bool rectangular = bestType == ScintillaRecPboardType;
+			bool rectangular = [bestType isEqual:ScintillaRecPboardType];
 
 			std::string dest(reinterpret_cast<const char *>(buffer.data()), usedLen);
 
@@ -1751,7 +1784,13 @@ bool ScintillaCocoa::GetPasteboardData(NSPasteboard *board, SelectionText *selec
 					[payload[@"format"] isKindOfClass:NSData.class] &&
 					[payload[@"text"] isEqual:[NSData dataWithBytes:dest.data() length:dest.size()]]) {
 					NSData *format = payload[@"format"];
-					NoteQu::decode(std::string(static_cast<const char *>(format.bytes), format.length), selectedText->richSelection, dest.size());
+					NoteQu::State decoded;
+					if (format.length && NoteQu::decode(std::string(static_cast<const char *>(format.bytes), format.length),
+							decoded, dest.size()) && NoteQu::ClipboardImport::validBoundaries(decoded, dest)) {
+						selectedText->richSelection = std::move(decoded);
+						if (native)
+							*native = true;
+					}
 				}
 			}
 		}
