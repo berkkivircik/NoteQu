@@ -34,7 +34,7 @@ def checked(path, version):
 
 
 @contextmanager
-def running(executable, path):
+def running(executable, path, *, interrupt=False):
     proc = subprocess.Popen([str(executable), "-multiInst", "-nosession", "-noPlugin", str(path)],
                             cwd=executable.parent)
     try:
@@ -42,6 +42,8 @@ def running(executable, path):
         assert pid == proc.pid
         editor = fixture_editor(main)
         yield proc, main, editor, menus(main)
+        if interrupt:
+            return
         u.PostMessageW(main, 0x10, 0, 0)
         assert proc.wait(12) == 0
     finally:
@@ -115,6 +117,32 @@ def edit_legacy(app, docs):
     print("PASS upgrade cancel, same-path approval, repeated save, reopen, settings and reset")
 
 
+def save_conflict(app, docs):
+    note = docs / "change.notequ"
+    note.write_bytes(legacy())
+    with running(app, note, interrupt=True) as (proc, main, editor, items):
+        u.SendMessageW(main, 0x111, items["Center"], 0)
+        press(main, 41007)  # Save All
+        ask = dialog(proc, 6)
+        assert "Update NoteQu" in field_text(ask)
+        press(ask, 7)
+        wait_until(lambda: not u.IsWindow(ask), "cancel Save All")
+        assert note.read_bytes() == legacy() and u.SendMessageW(editor, 2159, 0, 0)
+        press(main, SAVE)
+        ask = dialog(proc, 6)
+        external = legacy().replace(b"Project guide", b"Other project", 1)[:-32]
+        external += hashlib.sha256(external).digest()
+        note.write_bytes(external)
+        press(ask, 6)
+        failure = wait_until(lambda: modal(proc, lambda w: "Save Failed" in field_text(w)), "changed file rejected")
+        # Verify the dirty, formatted tab while the warning is still open.
+        # Simulate interruption here to avoid accepting a separate external reload.
+        assert u.IsWindow(failure) and note.read_bytes() == external
+        assert u.SendMessageW(editor, 2159, 0, 0) and u.SendMessageW(editor, HAS_FORMATTING, 0, 0)
+    assert note.read_bytes() == external
+    print("PASS cancel Save All and protect an externally modified upgrade target")
+
+
 def plain(app, docs):
     source = docs / "guide.txt"
     source.write_bytes(b"\xef\xbb\xbf" + TEXT)
@@ -145,6 +173,7 @@ def main():
         for name in ("langs.model.xml", "stylers.model.xml"):
             shutil.copy2(Path(__file__).resolve().parents[2] / "src" / name, root / name)
         edit_legacy(app, docs)
+        save_conflict(app, docs)
         plain(app, docs)
 
 
