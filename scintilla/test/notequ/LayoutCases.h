@@ -60,5 +60,36 @@ void LayoutCases(Send send, Check check) {
     set(word, s);
     check(x(6) >= caps + 11 && roundTrip(5) && x(16) == x(18), "tracking_clusters");
 
+    const std::string text = "abc\nxyz";
+    set(text);
+    const auto left = x(0);
+    const auto height = y(4);
+    State blocks;
+    auto &para = blocks.blocks[0];
+    para.align = 1;
+    set(text, blocks);
+    const auto center = x(0);
+    check(center > left && roundTrip(0) && roundTrip(2) && unchanged(text), "center_only_no_runs");
+    para.align = 2;
+    set(text, blocks);
+    check(x(0) > center && std::abs(x(0) + left - 2 * center) <= 1 && roundTrip(1), "right_align");
+    para = {};
+    para.lineSpacing = 150;
+    para.before = para.after = 600;
+    set(text, blocks);
+    check(y(4) >= height * 3 / 2 + 11 && roundTrip(4), "paragraph_spacing");
+    const std::string list = "a\nb\nc";
+    para = {};
+    para.kind = 3;
+    para.listId = 1;
+    blocks.blocks[2] = para;
+    blocks.blocks[2].level = 1;
+    blocks.blocks[2].start = 9;
+    blocks.blocks[2].restart = true;
+    blocks.blocks[4] = blocks.blocks[2];
+    blocks.blocks[4].restart = false;
+    set(list, blocks);
+    check(x(4) > x(2) && x(2) > x(0) && x(0) > left && unchanged(list) &&
+          roundTrip(2) && roundTrip(4), "nested_9_to_10");
 }
 }

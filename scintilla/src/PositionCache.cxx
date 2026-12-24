@@ -260,6 +260,12 @@ int LineLayout::FindPositionFromX(XYPOSITION x, Range range, bool charPosition) 
 	return static_cast<int>(range.end);
 }
 
+XYPOSITION LineLayout::RowOrigin(int subLine) const noexcept {
+	if (paragraph && static_cast<size_t>(subLine) < paragraph->rows.size())
+		return paragraph->rows[subLine].origin;
+	return subLine > 0 ? wrapIndent : 0;
+}
+
 Point LineLayout::PointFromPosition(int posInLine, int lineHeight, PointEnd pe) const noexcept {
 	Point pt;
 	for (int subLine = 0; subLine < lines; subLine++) {
@@ -268,14 +274,12 @@ Point LineLayout::PointFromPosition(int posInLine, int lineHeight, PointEnd pe) 
 			pt.y = static_cast<XYPOSITION>(subLine*lineHeight);
 			if (posInLine <= rangeSubLine.end) {
 				pt.x = positions[posInLine] - positions[rangeSubLine.start];
-				if (rangeSubLine.start != 0)	// Wrapped lines may be indented
-					pt.x += wrapIndent;
+				pt.x += RowOrigin(subLine);
 				if (FlagSet(pe, PointEnd::subLineEnd))	// Return end of first subline not start of next
 					break;
 			} else if (FlagSet(pe, PointEnd::lineEnd) && (subLine == (lines-1))) {
 				pt.x = positions[numCharsInLine] - positions[rangeSubLine.start];
-				if (rangeSubLine.start != 0)	// Wrapped lines may be indented
-					pt.x += wrapIndent;
+				pt.x += RowOrigin(subLine);
 			}
 		} else {
 			break;
@@ -317,6 +321,8 @@ void LineLayout::WrapLine(const Document *pdoc, Sci::Position posLineStart, Wrap
 	};
 	lines = 0;
 	// Calculate line start positions based upon width.
+	const bool richUnicode = CpUtf8 == pdoc->dbcsCodePage &&
+		(!pdoc->rich.state.blocks.empty() || !pdoc->rich.state.runs.empty());
 	Sci::Position lastLineStart = 0;
 	XYPOSITION startOffset = wrapWidth;
 	Sci::Position p = 0;
@@ -359,8 +365,15 @@ void LineLayout::WrapLine(const Document *pdoc, Sci::Position posLineStart, Wrap
 					}
 				}
 				if (lastGoodBreak == lastLineStart) {
-					// Ensure at least one character on line.
-					lastGoodBreak = CharacterBoundary(lastGoodBreak, 1);
+					// If a single cluster exceeds the available width it must still
+					// occupy one complete row, even for deeply indented lists.
+					if (richUnicode) {
+						const std::string_view rest(&chars[lastLineStart], numCharsInLine - lastLineStart);
+						lastGoodBreak += static_cast<Sci::Position>(clusterLength(rest, CpUtf8));
+						if (lastGoodBreak >= numCharsInLine) break;
+					} else {
+						lastGoodBreak = CharacterBoundary(lastGoodBreak, 1);
+					}
 				}
 			}
 			AddLineStart(lastGoodBreak);
@@ -368,7 +381,7 @@ void LineLayout::WrapLine(const Document *pdoc, Sci::Position posLineStart, Wrap
 			startOffset = positions[lastLineStart];
 			// take into account the space for start wrap mark and indent
 			startOffset += wrapWidth - wrapIndent;
-			p = lastLineStart + 1;
+			p = richUnicode ? lastLineStart : lastLineStart + 1;
 		}
 	}
 	lines++;
@@ -960,6 +973,16 @@ TextSegment BreakFinder::Next() {
 	int lengthSegment = remaining;
 	if (lengthSegment > lengthEachSubdivision) {
 		lengthSegment = static_cast<int>(pdoc->SafeSegment(std::string_view(&ll->chars[startSegment], lengthEachSubdivision)));
+		if (encodingFamily == EncodingFamily::unicode && ll->styles[startSegment] >= ViewStyle::richStyleBase) {
+			const std::string_view text(&ll->chars[startSegment], remaining);
+			int boundary = 0;
+			while (boundary < lengthSegment) {
+				const int next = boundary + static_cast<int>(clusterLength(text.substr(boundary), CpUtf8));
+				if (next > lengthSegment && boundary) break;
+				boundary = next;
+			}
+			if (boundary) lengthSegment = boundary;
+		}
 	}
 	if (lengthSegment < remaining) {
 		subBreak += lengthSegment;

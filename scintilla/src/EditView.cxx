@@ -422,6 +422,19 @@ void EditView::LayoutLine(const EditModel &model, Surface *surface, const ViewSt
 	constexpr int minimumWidth = 20;
 	width = std::max(width, minimumWidth);
 
+	const auto &blocks = model.pdoc->rich.state.blocks;
+	const auto block = blocks.empty() ? blocks.end() : blocks.find(posLineStart);
+	const bool hasBlock = block != blocks.end();
+	const auto label = hasBlock ? model.LabelForLine(line) : std::string_view{};
+	const int available = hasBlock && width == LineLayout::wrapWidthInfinite ?
+		std::max(minimumWidth, static_cast<int>(model.ClientSize().x) - vstyle.textStart - vstyle.rightMarginWidth) : width;
+	// Justification changes advances. Never reflow a row from already expanded positions.
+	if (hasBlock != static_cast<bool>(ll->paragraph) || (hasBlock &&
+		(ll->paragraph->style != block->second || ll->paragraph->label != label ||
+		 ll->paragraph->width != available || ll->widthLine != width ||
+		 ll->validity == LineLayout::ValidLevel::positions)))
+		ll->Invalidate(LineLayout::ValidLevel::invalid);
+
 	if (ll->validity == LineLayout::ValidLevel::checkTextAndStyle) {
 		Sci::Position lineLength = posLineEnd - posLineStart;
 		if (!vstyle.viewEOL) {
@@ -555,7 +568,14 @@ void EditView::LayoutLine(const EditModel &model, Surface *surface, const ViewSt
 	}
 	if ((ll->validity == LineLayout::ValidLevel::positions) || (ll->widthLine != width)) {
 		ll->widthLine = width;
-		if (width == LineLayout::wrapWidthInfinite) {
+		ll->paragraph.reset();
+		ll->wrapIndent = 0;
+		if (hasBlock) {
+			const auto metrics = model.MetricsForLine(line);
+			const ParagraphInput input{*ll, *model.pdoc, vstyle, block->second, label, available,
+				metrics.ascent, metrics.height, metrics.before, metrics.after, width != LineLayout::wrapWidthInfinite};
+			ll->paragraph = std::make_unique<ParagraphLayout>(layoutParagraph(input, *surface));
+		} else if (width == LineLayout::wrapWidthInfinite) {
 			ll->lines = 1;
 		} else if (width > ll->positions[ll->numCharsInLine]) {
 			// Simple common case where line does not need wrapping.
@@ -661,7 +681,7 @@ Point EditView::LocationFromPosition(Surface *surface, const EditModel &model, S
 			// Get the point from current position
 			const ScreenLine screenLine(ll.get(), subLine, vs, rcClient.right, tabWidthMinimumPixels);
 			std::unique_ptr<IScreenLineLayout> slLayout = surface->Layout(&screenLine);
-			pt.x = slLayout->XFromPosition(caretPosition);
+			pt.x = slLayout->XFromPosition(caretPosition) + ll->RowOrigin(subLine);
 
 			pt.x += vs.textStart - model.xOffset;
 
@@ -670,7 +690,8 @@ Point EditView::LocationFromPosition(Surface *surface, const EditModel &model, S
 				pt.y = static_cast<XYPOSITION>(subLine*model.MetricsForLine(lineDoc).height);
 			}
 		}
-		pt.y += static_cast<XYPOSITION>(model.DisplayY(lineVisible) - model.DisplayY(topLine));
+		pt.y += static_cast<XYPOSITION>(model.DisplayY(lineVisible) - model.DisplayY(topLine) +
+			model.MetricsForLine(lineDoc).before);
 		pt.x += pos.VirtualSpaceWidth(vs.RenderStyle(ll->EndLineStyle()).spaceWidth);
 	}
 	return pt;
@@ -722,8 +743,9 @@ SelectionPosition EditView::SPositionFromLocation(Surface *surface, const EditMo
 		if (subLine < ll->lines) {
 			const Range rangeSubLine = ll->SubLineRange(subLine, LineLayout::Scope::visibleOnly);
 			const XYPOSITION subLineStart = ll->positions[rangeSubLine.start];
-			if (subLine > 0)	// Wrapped
-				pt.x -= ll->wrapIndent;
+			pt.x -= ll->RowOrigin(subLine);
+			if (ll->paragraph && pt.x < 0)
+				return SelectionPosition(canReturnInvalid ? Sci::invalidPosition : posLineStart + rangeSubLine.start);
 			Sci::Position positionInLine = 0;
 			if (model.BidirectionalEnabled()) {
 				// Fill the line bidi data
@@ -772,6 +794,7 @@ SelectionPosition EditView::SPositionFromLineX(Surface *surface, const EditModel
 		LayoutLine(model, surface, vs, ll.get(), model.wrapWidth);
 		const Range rangeSubLine = ll->SubLineRange(0, LineLayout::Scope::visibleOnly);
 		const XYPOSITION subLineStart = ll->positions[rangeSubLine.start];
+		x -= static_cast<int>(ll->RowOrigin(0));
 		const Sci::Position positionInLine = ll->FindPositionFromX(x + subLineStart, rangeSubLine, false);
 		if (positionInLine < rangeSubLine.end) {
 			return SelectionPosition(model.pdoc->MovePositionOutsideChar(positionInLine + posLineStart, 1));
@@ -1470,11 +1493,8 @@ void DrawBlockCaret(Surface *surface, const EditModel &model, const ViewStyle &v
 	rcCaret.right = ll->positions[offsetFirstChar + numCharsToDraw] - ll->positions[lineStart] + xOrigin;
 
 	// Adjust caret position to take into account any word wrapping symbols.
-	if ((ll->wrapIndent != 0) && (lineStart != 0)) {
-		const XYPOSITION wordWrapCharWidth = ll->wrapIndent;
-		rcCaret.left += wordWrapCharWidth;
-		rcCaret.right += wordWrapCharWidth;
-	}
+	rcCaret.left += ll->RowOrigin(subLine);
+	rcCaret.right += ll->RowOrigin(subLine);
 
 	// This character is where the caret block is, we override the colours
 	// (inversed) for drawing the caret here.
@@ -1524,11 +1544,7 @@ void EditView::DrawCarets(Surface *surface, const EditModel &model, const ViewSt
 				// In case of start of line, the cursor should be at the right
 				xposCaret = caretLeft + virtualOffset;
 			}
-			if (ll->wrapIndent != 0) {
-				const Sci::Position lineStart = ll->LineStart(subLine);
-				if (lineStart != 0)	// Wrapped
-					xposCaret += ll->wrapIndent;
-			}
+			xposCaret += ll->RowOrigin(subLine);
 			const bool caretBlinkState = (model.caret.active && model.caret.on) || (!additionalCaretsBlink && !mainCaret);
 			const bool caretVisibleState = additionalCaretsVisible || mainCaret;
 			if ((xposCaret >= 0) && vsDraw.IsCaretVisible(mainCaret) &&
@@ -2265,7 +2281,8 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
 					const std::string_view text(&ll->chars[ts.start], i - ts.start + 1);
 					const bool highlight = !vsDraw.highContrast && (format.mask & NoteQu::Highlight) &&
 						!(inSelection && vsDraw.selection.layer != Layer::OverText);
-					if (highlight || format.tracking || format.smallCaps) {
+					const bool justified = ll->paragraph && ll->paragraph->rows[subLine].justified;
+					if (highlight || format.tracking || format.smallCaps || justified) {
 						if (phasesDraw == PhasesDraw::One)
 							surface->FillRectangleAligned(rcSegment, textBack);
 						if (highlight) {
@@ -2275,9 +2292,9 @@ void EditView::DrawForeground(Surface *surface, const EditModel &model, const Vi
 							band.bottom = std::min(band.bottom, ybase + style.descent);
 							surface->FillRectangleAligned(band, ColourRGBA::FromRGB(format.highlight));
 						}
-						if (format.tracking || format.smallCaps)
+						if (format.tracking || format.smallCaps || justified)
 							drawRun({text, vsDraw, static_cast<unsigned>(styleMain), model.pdoc->dbcsCodePage},
-								*surface, rcSegment, ybase, &ll->positions[ts.start], textFore, false);
+								*surface, rcSegment, ybase, &ll->positions[ts.start], textFore, justified);
 						else
 							surface->DrawTextTransparent(rcSegment, textFont, ybase, text, textFore);
 					} else if (phasesDraw != PhasesDraw::One) {
@@ -2447,7 +2464,23 @@ void EditView::DrawLine(Surface *surface, const EditModel &model, const ViewStyl
 			DrawWrapIndentAndMarker(surface, vsDraw, ll, xOrigin, rcLine, background, customDrawWrapMarker, model.caret.active);
 		}
 	}
-	const int xStart = xOrigin + ((subLine > 0) ? static_cast<int>(ll->wrapIndent) : 0);
+	const int xStart = xOrigin + static_cast<int>(ll->RowOrigin(subLine));
+	if (ll->paragraph) {
+		const auto &paragraph = *ll->paragraph;
+		const auto &marker = vsDraw.RenderStyle(StyleDefault);
+		if (FlagSet(phase, DrawPhase::back) && xStart > rcLine.left) {
+			auto prefix = rcLine;
+			prefix.right = std::min(prefix.right, static_cast<double>(xStart));
+			surface->FillRectangleAligned(prefix, background.value_or(marker.back));
+		}
+		if (!subLine && !paragraph.label.empty() && FlagSet(phase, DrawPhase::text)) {
+			auto box = rcLine;
+			box.left = xOrigin + paragraph.labelStart;
+			box.right = box.left + paragraph.labelWidth;
+			surface->DrawTextTransparentUTF8(box, marker.font.get(), rcLine.top + vsDraw.maxAscent,
+				paragraph.label, marker.fore);
+		}
+	}
 
 	if (phasesDraw != PhasesDraw::One) {
 		if (FlagSet(phase, DrawPhase::back)) {
@@ -2614,7 +2647,10 @@ void EditView::PaintText(Surface *surfaceWindow, const EditModel &model, ViewSty
                     } saved{vsDraw,vsDraw.lineHeight,vsDraw.maxAscent,vsDraw.maxDescent};
                     const auto metrics = model.MetricsForLine(lineDoc);
                     vsDraw.lineHeight=rowHeight;
-                    if (subLine < ll->lines) { vsDraw.maxAscent=metrics.ascent; vsDraw.maxDescent=metrics.descent; }
+                    if (subLine < ll->lines) {
+                        vsDraw.maxAscent = metrics.ascent + (subLine == 0 ? metrics.before : 0);
+                        vsDraw.maxDescent = metrics.descent + (subLine == ll->lines - 1 ? metrics.after : 0);
+                    }
 					ll->containsCaret = vsDraw.selection.visible && (lineDoc == lineCaret)
 						&& (ll->lines == 1 || !vsDraw.caretLine.subLine || ll->InLine(caretOffset, subLine));
 
@@ -2661,7 +2697,7 @@ void EditView::PaintText(Surface *surfaceWindow, const EditModel &model, ViewSty
 						surfaceWindow->Copy(rcCopyArea, from, *pixmapLine);
 					}
 
-					UpdateMaxWidth(ll->positions[ll->numCharsInLine]);
+					UpdateMaxWidth(ll->positions[ll->numCharsInLine] + ll->RowOrigin(0));
 #if defined(TIME_PAINTING)
 					durCopy += ep.Duration(true);
 #endif

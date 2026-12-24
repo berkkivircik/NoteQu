@@ -10,10 +10,14 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 #include "ScintillaTypes.h"
+#include "ILoader.h"
+#include "ILexer.h"
+#include "Debugging.h"
 #include "Geometry.h"
 #include "Platform.h"
 #include "CharacterCategoryMap.h"
@@ -22,11 +26,22 @@
 #include "UniConversion.h"
 #include "Position.h"
 #include "UniqueString.h"
+#include "SplitVector.h"
+#include "Partitioning.h"
+#include "RunStyles.h"
+#include "ContractionState.h"
+#include "CellBuffer.h"
 #include "Indicator.h"
 #include "XPM.h"
 #include "LineMarker.h"
 #include "Style.h"
 #include "ViewStyle.h"
+#include "CharClassify.h"
+#include "Decoration.h"
+#include "CaseFolder.h"
+#include "Document.h"
+#include "Selection.h"
+#include "PositionCache.h"
 #include "NoteQuLayout.h"
 
 namespace Scintilla::Internal {
@@ -34,6 +49,8 @@ namespace {
 bool regional(int c) noexcept {
     return c >= 0x1f1e6 && c <= 0x1f1ff;
 }
+
+} // namespace
 
 // Never apply tracking inside a multibyte character, combining sequence,
 // flag, emoji modifier or joined emoji. Treat malformed bytes individually.
@@ -59,6 +76,7 @@ size_t clusterLength(std::string_view text, int codePage) noexcept {
     return n;
 }
 
+namespace {
 // Keep expansions such as ß -> SS associated with a single source cluster.
 // The conversion buffer never enters the line cache or document.
 struct DisplayCluster {
@@ -148,5 +166,62 @@ void drawDecoration(Surface &surface, PRectangle bounds, ColourRGBA colour, int 
             if (!mark.Empty()) surface.FillRectangleAligned(mark, colour);
         }
     }
+}
+
+ParagraphLayout layoutParagraph(const ParagraphInput &input, Surface &surface) {
+    LineLayout &line = input.line;
+    const auto &style = input.style;
+    const auto &view = input.view;
+    const auto pixels = [&view](int value) { return static_cast<int>(std::lround(value * view.pointScale)); };
+    ParagraphLayout result{style, std::string(input.label), input.width, 0, 0, {}};
+    const auto &marker = view.RenderStyle(StyleDefault);
+    if (!input.label.empty())
+        result.labelWidth = surface.WidthTextUTF8(marker.font.get(), input.label);
+    const int markerSpace = input.label.empty() ? 0 : static_cast<int>(std::ceil(result.labelWidth + marker.spaceWidth));
+    const int indent = pixels(style.left) + (markerSpace ? pixels(1800 * style.level) : 0);
+    const int leading = std::max(0, indent + pixels(style.first)) + markerSpace;
+    const int following = indent + markerSpace;
+    const int right = input.width - pixels(style.right);
+    const int firstWidth = std::max(1, right - leading);
+    const int nextWidth = std::max(1, right - following);
+    line.lines = 1;
+    if (input.wrap && line.positions[line.numCharsInLine] >= firstWidth) {
+        // Scintilla's wrap routine subtracts wrapIndent only on subsequent rows.
+        line.wrapIndent = firstWidth - nextWidth;
+        line.WrapLine(&input.document, input.document.LineStart(line.LineNumber()), view.wrap.state, firstWidth);
+    }
+    line.wrapIndent = 0;
+    result.rows.reserve(line.lines);
+    double accumulated = 0;
+    for (int n = 0; n < line.lines; ++n) {
+        const int start = line.LineStart(n);
+        const int end = line.LineStart(n + 1);
+        const bool last = n == line.lines - 1;
+        const int inset = n == 0 ? leading : following;
+        const int before = n == 0 ? input.before : 0;
+        // The preceding row has already advanced the shared boundary.
+        const double used = line.positions[end] + (start == end ? 0 : accumulated) - line.positions[start];
+        const double spare = std::max(0.0, right - inset - used);
+        const double shift = style.align == 2 ? spare : style.align == 1 ? spare / 2 : 0;
+        const int origin = inset + static_cast<int>(std::round(shift));
+        int firstWord = start, lastWord = end;
+        int gaps = 0;
+        if (style.align == 3 && !last && spare > 0) {
+            while (firstWord < end && line.chars[firstWord] == ' ') ++firstWord;
+            while (lastWord > firstWord && line.chars[lastWord - 1] == ' ') --lastWord;
+            gaps = static_cast<int>(std::count(&line.chars[firstWord], &line.chars[lastWord], ' '));
+        }
+        if (gaps || accumulated) {
+            for (int i = start; i < end; ++i) {
+                if (gaps && firstWord <= i && i < lastWord && line.chars[i] == ' ')
+                    accumulated += spare / gaps;
+                line.positions[i + 1] += accumulated;
+            }
+        }
+        result.rows.push_back({start, end, origin, input.height + before + (last ? input.after : 0),
+                               input.ascent + before, gaps != 0});
+        if (n == 0) result.labelStart = origin - markerSpace;
+    }
+    return result;
 }
 } // namespace Scintilla::Internal
