@@ -1,18 +1,18 @@
 windows_command,windows_label,disposition,native_implementation,verification_boundary
-IDM_FILE_NEW,New,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_OPEN,Open...,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_FILE_NEW,New,Native implementation,File > New Tab,New notes in NoteQu 1.7.9 default to .notequ on both platforms. The save dialog determines the file type.
+IDM_FILE_OPEN,Open...,Native implementation,File > Open…,Both read earlier native documents and matching legacy formatting companions. Open the text file to load a companion.
 IDM_FILE_OPEN_FOLDER,Explorer,Native substitute,"Terminal, Finder, or Trash via AppKit / NSWorkspace",Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_OPEN_CMD,cmd,Native substitute,"Terminal, Finder, or Trash via AppKit / NSWorkspace",Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_OPEN_POWERSHELL,PowerShell,Native substitute,"Terminal, Finder, or Trash via AppKit / NSWorkspace",Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_CONTAININGFOLDERASWORKSPACE,Folder as Workspace,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_OPEN_DEFAULT_VIEWER,Open in Default Viewer,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_OPENFOLDERASWORKSPACE,Open Folder as Workspace...,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_RELOAD,Reload from Disk,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_SAVE,Save,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_SAVEAS,Save As...,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_SAVECOPYAS,Save a Copy As...,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_SAVEALL,Save All,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_RENAME,Rename...,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_FILE_RELOAD,Reload from Disk,Native implementation,File > Reload from Disk…,Reload reads the saved document. Save pending edits separately before replacing them.
+IDM_FILE_SAVE,Save,Native implementation,File > Save (Command+S),Ctrl+S on Windows. Compatible native saves keep the existing format. An incompatible save needs approval to upgrade the file in place.
+IDM_FILE_SAVEAS,Save As...,Native implementation,File > Save As…,A new .notequ name preserves the original. A plain-text export keeps visible list markers and omits formatting and link targets.
+IDM_FILE_SAVECOPYAS,Save a Copy As...,Native implementation,File > Save a Copy As…,Use a different filename. The current document keeps its original path.
+IDM_FILE_SAVEALL,Save All,Native implementation,File > Save All,An export is a copy. Check for unsaved tabs after declining an upgrade.
+IDM_FILE_RENAME,Rename...,Native implementation,File > Rename File…,Rename changes a path. Use Save As for conversion to a native note.
 IDM_FILE_CLOSE,Close,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_CLOSEALL,Close All,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_CLOSEALL_BUT_CURRENT,Close All but Active Document,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
@@ -21,16 +21,16 @@ IDM_FILE_CLOSEALL_TOLEFT,Close All to the Left,Native implementation,main.mm / D
 IDM_FILE_CLOSEALL_TORIGHT,Close All to the Right,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_CLOSEALL_UNCHANGED,Close All Unchanged,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_DELETE,Move to Recycle Bin,Native substitute,"Terminal, Finder, or Trash via AppKit / NSWorkspace",Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_LOADSESSION,Load Session...,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_FILE_SAVESESSION,Save Session...,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_FILE_LOADSESSION,Load Session...,Native implementation,File > Open Session…,Reads a native session. Windows session.xml and absolute paths do not migrate.
+IDM_FILE_SAVESESSION,Save Session...,Native implementation,File > Save Session As…,Mac session exports can include unsaved text and are private. Use .notequ to share a single document.
 IDM_FILE_PRINT,Print...,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_PRINTNOW,Print Now,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FILE_EXIT,Exit,Native implementation,main.mm / DocumentCommands.inc / SessionCommands.inc / ExtraCommands.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_EDIT_UNDO,Undo,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_EDIT_REDO,Redo,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_EDIT_CUT,Cut,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_EDIT_COPY,Copy,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_EDIT_PASTE,Paste,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_EDIT_UNDO,Undo,Native implementation,Edit > Undo (Command+Z),Ctrl+Z on Windows. One undo reverses the pasted text and its formatting or a combined custom reset.
+IDM_EDIT_REDO,Redo,Native implementation,Edit > Redo (Shift+Command+Z),Restores the undone edit. The cross-platform fixture checks nested-list numbering after redo.
+IDM_EDIT_CUT,Cut,Native implementation,Edit > Cut (Command+X),Ctrl+X on Windows. The regular editable selection uses the native clipboard. Read-only documents reject deletion.
+IDM_EDIT_COPY,Copy,Native implementation,Edit > Copy (Command+C),"Ctrl+C on Windows. A supported selection offers native data, HTML, RTF, and plain text. The receiving app chooses a representation."
+IDM_EDIT_PASTE,Paste,Native implementation,Edit > Paste (Command+V),Ctrl+V on Windows. Both use the configured paste policy. Use a single ordinary selection for rich paste.
 IDM_EDIT_DELETE,Delete,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_SELECTALL,Select All,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_BEGINENDSELECT,Begin/End Select,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
@@ -102,8 +102,8 @@ IDM_EDIT_TRIMALL,Trim both and EOL to Space,Native implementation,TextCommands.i
 IDM_EDIT_TAB2SW,TAB to Space,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_SW2TAB_ALL,Space to TAB (All),Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_SW2TAB_LEADING,Space to TAB (Leading),Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_EDIT_PASTE_AS_HTML,Paste HTML Content,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_EDIT_PASTE_AS_RTF,Paste RTF Content,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_EDIT_PASTE_AS_HTML,Paste HTML Content,Native implementation,Edit > Paste HTML Source,Inserts the clipboard HTML as text. Use ordinary Paste to import supported styles. Clipboard headers and encoding can differ.
+IDM_EDIT_PASTE_AS_RTF,Paste RTF Content,Native substitute,Edit > Paste RTF Formatting,Windows inserts raw RTF content. macOS parses styled text from RTF. Use ordinary Paste for styled text on both systems.
 IDM_EDIT_COPY_BINARY,Copy Binary Content,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_CUT_BINARY,Cut Binary Content,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_PASTE_BINARY,Paste Binary Content,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
@@ -123,11 +123,12 @@ IDM_EDIT_MULTISELECTSSKIP,Skip Current  Go to Next Multi-select,Native implement
 IDM_EDIT_COLUMNMODETIP,Column Mode...,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_COLUMNMODE,Column Editor...,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_CHAR_PANEL,Character Panel,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_EDIT_CLIPBOARDHISTORY_PANEL,Clipboard History,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_EDIT_CLIPBOARDHISTORY_PANEL,Clipboard History,Native implementation,Edit > Clipboard History…,Mac keeps session-local entries from NoteQu clipboard actions. Windows clipboard history is not imported.
 IDM_EDIT_TOGGLEREADONLY,Read-Only on Current Document,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_SETREADONLYFORALLDOCS,Read-Only for All Documents,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_CLEARREADONLYFORALLDOCS,Clear Read-Only for All Documents,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_TOGGLESYSTEMREADONLY,Read-Only Attribute in Windows,Windows-only integration,Windows file attributes / Internet Explorer; native read-only and installed browser commands are available,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_EDIT_NOTEQU_LINK,Insert or Edit Link...,Native implementation,Format > Add or Edit Link… (notequ.link.edit),Edit > Insert or Edit Link on Windows defaults to Ctrl+K. The Mac command has no default key. Select text or place the caret inside a link.
 IDM_SEARCH_FIND,Find...,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_SEARCH_FINDINFILES,Find in Files...,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_SEARCH_FINDNEXT,Find Next,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
@@ -183,6 +184,7 @@ IDM_SEARCH_STYLE4TOCLIP,4th Style,Native implementation,SearchCommands.inc / Nav
 IDM_SEARCH_STYLE5TOCLIP,5th Style,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_SEARCH_ALLSTYLESTOCLIP,All Styles,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_SEARCH_MARKEDTOCLIP,Find Mark Style,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_SEARCH_TOGGLE_BOOKMARK,Toggle Bookmark,Native implementation,Bookmarks > Toggle Bookmark,Toggle a marker on the current line. Bookmarks are separate from embedded document links.
 IDM_SEARCH_NEXT_BOOKMARK,Next Bookmark,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_SEARCH_PREV_BOOKMARK,Previous Bookmark,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_SEARCH_CLEAR_BOOKMARKS,Clear All Bookmarks,Native implementation,SearchCommands.inc / NavigationCommands.inc / FileSearch.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
@@ -275,6 +277,7 @@ IDM_VIEW_SYNSCROLLH,Synchronize Horizontal Scrolling,Native implementation,main.
 IDM_EDIT_RTL,Text Direction RTL,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_EDIT_LTR,Text Direction LTR,Native implementation,TextCommands.inc / ExtraCommands.inc / ClipboardCommands.inc / NavigationCommands.inc / Completion.inc / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_VIEW_MONITORING,Monitoring (tail -f),Native implementation,main.mm / TabView.mm / DocumentMap.mm / Workbench.inc / Workspace.mm / ViewTransfer.inc / NavigationCommands.inc / ExtraCommands.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_NOTEQU_MAIN_TOOLBAR,Customize Main Toolbar...,Windows-only integration,NoteQu > Customize Menus… covers menus only,View > Customize Main Toolbar edits the Windows toolbar. macOS has no equivalent main toolbar layout editor.
 IDM_FORMAT_ANSI,ANSI,Native implementation,EncodingCommands.inc / Codecs.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FORMAT_AS_UTF_8,UTF-8,Native implementation,EncodingCommands.inc / Codecs.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FORMAT_UTF_8,UTF-8-BOM,Native implementation,EncodingCommands.inc / Codecs.mm / Features.inc,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
@@ -429,9 +432,9 @@ IDM_LANG_USER_DLG,Define your language...,Native implementation,LanguageCatalog.
 IDM_LANG_OPENUDLDIR,Open User Defined Language folder...,Native implementation,LanguageCatalog.inc / UserLanguage.mm / Configuration.mm,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_LANG_UDLCOLLECTION_PROJECT_SITE,Notepad++ User Defined Languages Collection,Native implementation,LanguageCatalog.inc / UserLanguage.mm / Configuration.mm,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_LANG_USER,User-Defined,Native implementation,LanguageCatalog.inc / UserLanguage.mm / Configuration.mm,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_SETTING_PREFERENCE,Preferences...,Native implementation,Configuration.mm / MenuLayout.mm / StyleOverrides.inc / ClipboardCommands.inc,Native configuration formats; Windows configuration import is excluded.
+IDM_SETTING_PREFERENCE,Preferences...,Native implementation,NoteQu > Preferences…,Mac preferences are local to the profile. Paste defaults have a separate NoteQu > Settings > Paste command.
 IDM_LANGSTYLE_CONFIG_DLG,Style Configurator...,Native implementation,Configuration.mm / MenuLayout.mm / StyleOverrides.inc / ClipboardCommands.inc,Native configuration formats; Windows configuration import is excluded.
-IDM_SETTING_SHORTCUT_MAPPER,Shortcut Mapper...,Native implementation,Configuration.mm / MenuLayout.mm / StyleOverrides.inc / ClipboardCommands.inc,Native configuration formats; Windows configuration import is excluded.
+IDM_SETTING_SHORTCUT_MAPPER,Shortcut Mapper...,Native implementation,NoteQu > Shortcut Editor…,Settings > Shortcut Mapper on Windows. Assign shortcuts separately. macOS uses native command identifiers and checks for conflicts.
 IDM_SETTING_IMPORTPLUGIN,Import plugin(s)...,Excluded by scope,Windows DLL plugin loading and management,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_SETTING_IMPORTSTYLETHEMES,Import style theme(s)...,Native implementation,Configuration.mm / MenuLayout.mm / StyleOverrides.inc / ClipboardCommands.inc,Native configuration formats; Windows configuration import is excluded.
 IDM_SETTING_EDITCONTEXTMENU,Edit Popup ContextMenu,Native implementation,Configuration.mm / MenuLayout.mm / StyleOverrides.inc / ClipboardCommands.inc,Native configuration formats; Windows configuration import is excluded.
@@ -472,8 +475,92 @@ IDM_HOMESWEETHOME,NoteQu Home,Native implementation,main.mm Help menu / UtilityC
 IDM_PROJECTPAGE,NoteQu Source Code,Native implementation,main.mm Help menu / UtilityCommands.inc debugInformation:,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_ONLINEDOCUMENT,Notepad++ Online User Manual,Native substitute,Help > macOS Guide and Limitations; upstream Windows support links are not native features,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_FORUM,Notepad++ Community (Forum),Native substitute,Help > macOS Guide and Limitations; upstream Windows support links are not native features,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_UPDATE_NPP,Update Notepad++,Intentionally disabled,Upstream updater remains disabled in NoteQu,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
-IDM_CONFUPDATERPROXY,Set Updater Proxy...,Intentionally disabled,Upstream updater remains disabled in NoteQu,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+IDM_UPDATE_NPP,Check for NoteQu Updates...,Native implementation,NoteQu > Check for Updates…,The Windows Help menu reuses this ID for the NoteQu updater. The upstream updater remains disabled.
+IDM_CONFUPDATERPROXY,Set Updater Proxy...,Intentionally disabled,No upstream proxy dialog on macOS,The upstream updater proxy command is separate from NoteQu automatic update preferences.
 IDM_DEBUGINFO,Debug Info...,Native implementation,main.mm Help menu / UtilityCommands.inc debugInformation:,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_ABOUT,About NoteQu,Native implementation,main.mm Help menu / UtilityCommands.inc debugInformation:,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
 IDM_DROPLIST_LIST,Recent Window,Native implementation,NavigationCommands.inc / UtilityCommands.inc / Chooser.mm,Source mapping; see the behavior-level test matrix in FEATURE_PARITY.md.
+49800,Superscript,Native implementation,Format > Character > Superscript (notequ.edit.superscript),Toggle superscript. It shares the baseline setting with subscript.
+49801,Subscript,Native implementation,Format > Character > Subscript (notequ.edit.subscript),Toggle subscript. It shares the baseline setting with superscript.
+49802,Small caps,Native implementation,Format > Character > Small caps (notequ.edit.smallCapitals),Toggle small caps without changing the stored letters.
+49803,Character spacing…,Native implementation,Format > Character > Character spacing… (notequ.edit.tracking),Set character spacing from −96 to 96 pt. Use Reset Formatting to remove the explicit spacing.
+49804,Single underline,Native implementation,Format > Character > Single underline (notequ.edit.underlineSingle),Apply a single underline.
+49805,Double underline,Native implementation,Format > Character > Double underline (notequ.edit.underlineDouble),Apply a double underline.
+49806,Dotted underline,Native implementation,Format > Character > Dotted underline (notequ.edit.underlineDotted),Apply a dotted underline.
+49807,Dashed underline,Native implementation,Format > Character > Dashed underline (notequ.edit.underlineDashed),Apply a dashed underline.
+49808,Wavy underline,Native implementation,Format > Character > Wavy underline (notequ.edit.underlineWave),Apply a wavy underline.
+49809,Strikethrough,Native implementation,Format > Character > Strikethrough (notequ.edit.singleStrike),Apply a single strike. This differs from toggling the toolbar button.
+49810,Double strikethrough,Native implementation,Format > Character > Double strikethrough (notequ.edit.doubleStrike),Apply a double strike. Reset Strikethrough clears either style.
+49811,Align left,Native implementation,Format > Paragraph > Align left (notequ.edit.alignLeft),Align the selected paragraphs to the left.
+49812,Center,Native implementation,Format > Paragraph > Center (notequ.edit.alignCenter),Center the selected paragraphs.
+49813,Align right,Native implementation,Format > Paragraph > Align right (notequ.edit.alignRight),Align the selected paragraphs to the right.
+49814,Justify,Native implementation,Format > Paragraph > Justify (notequ.edit.justify),Justify wrapped text while leaving the final row of each paragraph unstretched.
+49815,Left indent…,Native implementation,Format > Paragraph > Left indent… (notequ.edit.left),"Set the left indent from 0 to 1,440 pt."
+49816,Right indent…,Native implementation,Format > Paragraph > Right indent… (notequ.edit.right),"Set the right indent from 0 to 1,440 pt."
+49817,First line or hanging indent…,Native implementation,Format > Paragraph > First line or hanging indent… (notequ.edit.first),"Set a first-line indent with a positive value or a hanging indent with a negative value. Range −1,440 to 1,440 pt."
+49818,Space before…,Native implementation,Format > Paragraph > Space before… (notequ.edit.before),"Set space above a paragraph from 0 to 1,440 pt."
+49819,Space after…,Native implementation,Format > Paragraph > Space after… (notequ.edit.after),"Set space below a paragraph from 0 to 1,440 pt."
+49820,Line spacing…,Native implementation,Format > Paragraph > Line spacing… (notequ.edit.spacing),"Set line spacing from 25% to 1,000%. Use 100% for single spacing."
+49821,Bullets,Native implementation,Format > Lists > Bullets (notequ.edit.bullet),Toggle a structured bullet list. A typed bullet is literal text.
+49822,Numbering,Native implementation,Format > Lists > Numbering (notequ.edit.decimalList),Toggle decimal numbering. Number labels are generated by the editor.
+49823,Multilevel numbering,Native implementation,Format > Lists > Multilevel numbering (notequ.edit.outline),Toggle multilevel numbering. Use list levels to create nested items.
+49824,Lowercase letters,Native implementation,Format > Lists > Lowercase letters (notequ.edit.lowerAlpha),Use lowercase alphabetic list labels.
+49825,Uppercase letters,Native implementation,Format > Lists > Uppercase letters (notequ.edit.upperAlpha),Use uppercase alphabetic list labels.
+49826,Lowercase Roman numerals,Native implementation,Format > Lists > Lowercase Roman numerals (notequ.edit.lowerRoman),Use lowercase Roman numerals.
+49827,Uppercase Roman numerals,Native implementation,Format > Lists > Uppercase Roman numerals (notequ.edit.upperRoman),Use uppercase Roman numerals.
+49828,Restart numbering at…,Native implementation,Format > Lists > Restart numbering at… (notequ.edit.restart),"Start numbering at an integer from 1 to 1,000,000."
+49829,Continue numbering,Native implementation,Format > Lists > Continue numbering (notequ.edit.continueList),Continue the preceding list. Requires an earlier list item.
+49830,Increase list level,Native implementation,Format > Lists > Increase list level (notequ.edit.indent),Move a list item one level deeper. Tab also changes the level in a structured list.
+49831,Decrease list level,Native implementation,Format > Lists > Decrease list level (notequ.edit.outdent),Move a list item one level outward. Shift+Tab also changes the level in a structured list.
+49832,Bold,Native implementation,Format > Reset Formatting > Bold (notequ.reset.bold),Reset bold only.
+49833,Italic,Native implementation,Format > Reset Formatting > Italic (notequ.reset.italic),Reset italic only.
+49834,Underline,Native implementation,Format > Reset Formatting > Underline (notequ.reset.underline),Remove the underline and its style.
+49835,Strikethrough,Native implementation,Format > Reset Formatting > Strikethrough (notequ.reset.strike),Remove single or double strikethrough.
+49836,Font,Native implementation,Format > Reset Formatting > Font (notequ.reset.family),Reset the font family while keeping the size.
+49837,Font size,Native implementation,Format > Reset Formatting > Font size (notequ.reset.size),Reset the size while keeping the font family.
+49838,Text color,Native implementation,Format > Reset Formatting > Text color (notequ.reset.fore),Restore the default foreground. Background and highlight remain.
+49839,Background color,Native implementation,Format > Reset Formatting > Background color (notequ.reset.back),Clear the background. Foreground and highlight remain.
+49840,Highlight,Native implementation,Format > Reset Formatting > Highlight (notequ.reset.highlight),Clear the highlight. The underlying background and foreground remain.
+49841,Superscript and subscript,Native implementation,Format > Reset Formatting > Superscript and subscript (notequ.reset.baseline),Reset the baseline for superscript or subscript.
+49842,Character spacing,Native implementation,Format > Reset Formatting > Character spacing (notequ.reset.tracking),Reset character spacing only.
+49843,Small caps,Native implementation,Format > Reset Formatting > Small caps (notequ.reset.smallCaps),Remove small caps without rewriting text.
+49844,Alignment,Native implementation,Format > Reset Formatting > Alignment (notequ.reset.align),Reset alignment only.
+49845,Left indent,Native implementation,Format > Reset Formatting > Left indent (notequ.reset.left),Reset the left indent only.
+49846,Right indent,Native implementation,Format > Reset Formatting > Right indent (notequ.reset.right),Reset the right indent only.
+49847,First line or hanging indent,Native implementation,Format > Reset Formatting > First line or hanging indent (notequ.reset.first),Remove the first-line or hanging indent.
+49848,Space before,Native implementation,Format > Reset Formatting > Space before (notequ.reset.before),Reset space before the paragraph.
+49849,Space after,Native implementation,Format > Reset Formatting > Space after (notequ.reset.after),Reset space after the paragraph.
+49850,Line spacing,Native implementation,Format > Reset Formatting > Line spacing (notequ.reset.spacing),Reset line spacing only.
+49851,List structure,Native implementation,Format > Reset Formatting > List structure (notequ.reset.list),Remove structured list metadata. Literal typed prefixes remain text.
+49852,All colors,Native implementation,Format > Reset Formatting > All colors (notequ.reset.colors),"Reset text color, background, and highlight together."
+49853,Font and size,Native implementation,Format > Reset Formatting > Font and size (notequ.reset.fontAndSize),Reset font family and size together. Keep emphasis and colors.
+49854,Paragraph formatting,Native implementation,Format > Reset Formatting > Paragraph formatting (notequ.reset.paragraph),"Reset alignment, indents, and spacing. List structure has a separate reset."
+49855,Custom reset…,Native implementation,Format > Reset Formatting > Custom reset… (notequ.reset.custom),"Select individual character, paragraph, and list properties to remove in one undoable change."
+49856,Clear all formatting,Native implementation,Format > Reset Formatting > Clear all formatting (notequ.reset.all),"Reset character styles, paragraph layout, and list structure. Text and embedded links remain."
+IDM_NOTEQU_PASTE_OPTIONS,Paste Options,Native implementation,Edit > Paste Options (notequ.paste.options),Windows 49870 also opens a one-time menu before pasting. On Mac this command needs a recent paste. Use Edit > Paste As before pasting.
+IDM_NOTEQU_PASTE_SETTINGS,Paste…,Native implementation,NoteQu > Settings > Paste… (notequ.settings.paste),Windows 49871 is under Settings. Set a default mode and optionally remember Paste Special choices in the local profile.
+49880,Keep Source Formatting,Native implementation,Edit > Paste As > Keep Source Formatting (notequ.paste.source),Windows Paste Options menu choice. Initial default. Preserve supported styles and links. Only independent complete paragraphs receive source layout.
+49881,Match Destination,Native implementation,Edit > Paste As > Match Destination (notequ.paste.destination),Windows Paste Options menu choice. Use destination character and paragraph appearance while retaining link targets and structured lists where applicable.
+49882,Text Only,Native implementation,Edit > Paste As > Text Only (notequ.paste.text),Windows Paste Options menu choice. Drop source styles and link targets. Convert list markers to text. Destination typing style may still apply.
+49883,Paste Without Colors,Native implementation,Edit > Paste As > Paste Without Colors (notequ.paste.noColors),"Windows Paste Options menu choice. Remove foreground, background, and highlight together. Keep other supported properties."
+49884,Paste Special…,Native implementation,Edit > Paste As > Paste Special… (notequ.paste.special),"Windows Paste Options menu choice. Select character and paragraph properties, list structure, and links to keep. Paste settings can remember the selection."
+IDM_EDIT_NOTEQU_LINK_EDIT,Edit Link...,Native implementation,Format > Add or Edit Link… (notequ.link.edit),Windows 49953 appears in the editor context menu for a link. Mac uses the same action for insertion and editing.
+IDM_EDIT_NOTEQU_LINK_REMOVE,Remove Link,Native implementation,Format > Remove Link (notequ.link.remove),Windows 49954 is a link context command. Both remove the destination and keep the label.
+IDM_NOTEQU_UPDATE_SETTINGS,Automatic Update Checks...,Native implementation,NoteQu > Automatic Update Checks…,Windows 49950 appears in Help. Background checks are separate from a manual check on both platforms.
+NoteQuToolbar::Family,Font family,Native implementation,Toolbar > Font family (changeFamily:),Choose an installed family. Missing fonts may change wrapping on another system.
+NoteQuToolbar::Size,Font size,Native implementation,Toolbar > Font size (changeSize:),"Both accept sizes from 6 to 96 pt, including fractional values."
+NoteQuToolbar::Bold,Bold,Native implementation,Format > Bold (Command+B),Toggle bold. Reset Formatting > Bold removes the explicit setting.
+NoteQuToolbar::Italic,Italic,Native implementation,Format > Italic (Command+I),Toggle italic. Reset Formatting > Italic removes the explicit setting.
+NoteQuToolbar::Underline,Underline,Native implementation,Format > Underline (Command+U),Toggle underline. Use Character for the five specific underline styles.
+NoteQuToolbar::Strike,Strikethrough,Native implementation,Format > Strikethrough,Toggle strikethrough. Use Character for single or double strike.
+NoteQuToolbar::Fore,Font color,Native implementation,Format > Text Color… or Aa ▾ > Colors > Text color…,Choose a foreground color or use Automatic to restore the default.
+NoteQuToolbar::Back,Text background color,Native implementation,Format > Background Color… or Aa ▾ > Colors > Background color…,Use No color to clear only the background. The Mac Highlight button changes a separate property.
+NoteQuToolbar::Highlight,Highlight color,Native implementation,Format > Highlight Color… or Aa ▾ > Colors > Highlight…,Use No color to clear only the highlight. Both applications retain the underlying background.
+NoteQuToolbar::Bullets,Bullet list,Native implementation,Format > Bulleted List or Format > Lists > Bullets,The toolbar button and the structured list command share the same action.
+NoteQuToolbar::Numbers,Numbered list,Native implementation,Format > Numbered List or Format > Lists > Numbering,The toolbar button and the decimal list command share the same action.
+NoteQuToolbar::CopyFormat,Copy formatting,Native implementation,Format > Copy Formatting,Stores character appearance for reuse. Copying text and exporting a rich clipboard selection are separate commands.
+NoteQuToolbar::PasteFormat,Apply copied formatting,Native implementation,Format > Paste Formatting,Apply previously copied character properties to the destination without inserting text.
+NoteQuToolbar::Clear,Clear formatting,Native implementation,Format > Clear Formatting,Same shared reset as Clear all formatting. Links are retained.
+NoteQuToolbar::Find,Find in document,Native substitute,Edit > Find and Replace… or Find Next,Windows has an inline find field. Mac uses the search window and Find Next.
+NoteQuTools::Customize,Customize Formatting Toolbar,Windows-only integration,No matching toolbar layout dialog,Windows ellipsis controls item order and visibility. Mac menu customization does not rearrange toolbar controls.
+NoteQuTools::Advanced,Formatting,Native implementation,Aa ▾ (Formatting and resets),On Windows use A▾ or Edit > Formatting for the 57 IDM_NOTEQU_RICH actions. The Mac popup also includes links and colors.
