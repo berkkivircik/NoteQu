@@ -18,6 +18,7 @@
 
 #include <mutex>
 #include "Utf8_16.h"
+#include "NoteQuSavePolicy.h"
 
 
 namespace NoteQu { struct DocumentContent; }
@@ -104,7 +105,8 @@ public:
 	bool reloadBuffer(BufferID id);
 	bool reloadBufferDeferred(BufferID id);
 	SavingStatus saveBuffer(BufferID id, const wchar_t* filename, bool isCopy = false);
-	bool hasNoteQuLinks(BufferID id) const;
+	bool hasNoteQuFormatting(BufferID id) const;
+	bool hasCurrentSnapshot(BufferID id) const;
 	bool backupCurrentBuffer();
 	bool deleteBufferBackup(BufferID id);
 	bool deleteFile(BufferID id);
@@ -127,6 +129,7 @@ public:
 private:
 	struct LoadedFileFormat {
 		LoadedFileFormat() = default;
+		NoteQu::DocumentOrigin _origin;
 		LangType _language = L_TEXT;
 		int _encoding = uni8Bit;
 		EolType _eolFormat = EolType::osdefault;
@@ -149,7 +152,7 @@ private:
 	bool fillNoteQuDocument(Document doc, const NoteQu::DocumentContent &content);
 	void replaceNoteQuDocument(Buffer *buffer, Document replacement);
 	bool saveNoteQuBuffer(Buffer *buffer, const wchar_t *path, bool isCopy, UINT codePage);
-	bool loadNoteQuDocument(Document doc, const wchar_t* filename, LoadedFileFormat& fileFormat);
+	bool loadNoteQuDocument(Document doc, const wchar_t* filename, LoadedFileFormat& fileFormat, bool snapshot = false);
 	SavingStatus savePlainBuffer(Buffer* buffer, const wchar_t* fullpath);
 	bool loadFileData(Document doc, int64_t fileSize, const wchar_t* filename, char* buffer, Utf8_16_Read* UnicodeConvertor, LoadedFileFormat& fileFormat);
 	LangType detectLanguageFromTextBeginning(const unsigned char *data, size_t dataLen);
@@ -450,6 +453,8 @@ private:
 	FILETIME _timeStamp = {}; // 0 if it's a new doc
 
 	bool _isFileReadOnly = false;
+	NoteQu::DocumentOrigin _noteQuOrigin;
+	NoteQu::DocumentDigest _noteQuApproval{};
 	std::wstring _fullPathName;
 	wchar_t * _fileName = nullptr; // points to filename part in _fullPathName
 	std::wstring _compactFileName; // shortened filename form of the _fileName with possible ellipsis (...) at the end

@@ -1,6 +1,11 @@
 // Copyright (C) 2026 Berk Kivircik. SPDX-License-Identifier: GPL-3.0-only
 // Native integration checks. Only enabled by an explicit command-line argument
 // and an isolated NOTEQU_PROFILE directory supplied by the test driver.
+#include "../scintilla/test/notequ/StorageCases.h"
+#include "../scintilla/test/notequ/Exchange.h"
+#include "../scintilla/test/notequ/RichCases.h"
+#include "../scintilla/test/notequ/LayoutCases.h"
+#include "../scintilla/test/notequ/TransferCases.h"
 static unsigned checks = 0;
 static void Check(bool condition, const char *name) {
     if (!condition) { fprintf(stderr, "FAIL: %s\n", name); fflush(stderr); exit(2); }
@@ -117,6 +122,41 @@ static void CaptureEditor(NSWindow *window, NSString *name) {
 - (void)selfTest:(NSString *)mode {
     Check(ProfileOverride().length > 0, "explicit isolated test profile");
     Check([self.storage.directory.lastPathComponent hasPrefix:@"test-"], "test profile guard");
+    if ([mode hasPrefix:@"exchange-"]) {
+        const bool seed = [mode isEqual:@"exchange-seed"];
+        const bool edit = [mode isEqual:@"exchange-edit"];
+        const bool verify = [mode isEqual:@"exchange-check"];
+        Check((seed || edit || verify) && [self.storage.directory.lastPathComponent isEqual:@"test-exchange"],
+              "exchange mode is confined to the synthetic profile");
+        NSString *path = [self.storage.directory stringByAppendingPathComponent:@"files/Exchange.notequ"];
+        NSString *report = [self.storage.directory stringByAppendingPathComponent:@"report.json"];
+        NSError *exchangeError = nil;
+        if (seed) {
+            Check(![NSFileManager.defaultManager fileExistsAtPath:path], "new exchange target");
+            auto fixture = NoteQu::Exchange::fixture(false);
+            SetText(self.current.editor, [NSData dataWithBytes:fixture.utf8.data() length:fixture.utf8.size()]);
+            Restore(self.current.editor, std::move(fixture.state));
+        } else {
+            Check([self openPath:path error:&exchangeError], "open opposite host document");
+        }
+        ScintillaView *view = self.current.primaryEditor;
+        Check(NoteQu::Exchange::exercise([&](unsigned message, uptr_t w, sptr_t l) {
+            return Send(view, message, w, l);
+        }, edit, verify), "inspect, edit and undo the shared list in AppKit");
+        if (!verify) {
+            Check([self saveDocument:self.current path:path error:&exchangeError] &&
+                  [self saveDocument:self.current path:path error:&exchangeError] && !self.current.dirty,
+                  "native save and repeat save");
+        }
+        NoteQu::RichDocument note;
+        Check(NXDecodeDocument([NSData dataWithContentsOfFile:path], note, &exchangeError) &&
+              NoteQu::Exchange::matches(note, !seed), "reopen and verify exchange semantics");
+        const auto json = NoteQu::Exchange::manifest(note);
+        Check(NXWriteChecked([NSData dataWithBytes:json.data() length:json.size()], report, NSData.data, &exchangeError),
+              "write exchange manifest");
+        [NSApp terminate:nil];
+        return;
+    }
     if ([mode isEqual:@"editor-rendering"]) {
         [self testEditorRendering];
         [NSApp terminate:nil];
@@ -233,6 +273,15 @@ static void CaptureEditor(NSWindow *window, NSString *name) {
     Check(State(doc.editor).runs.empty(), "formatting undo");
     Send(doc.editor, SCI_REDO);
     Check(State(doc.editor).runs.size() == 1, "formatting redo");
+    NoteQu::storageCases(Check, NXDocumentHash);
+    NoteQu::testTransferCases();
+    @autoreleasepool {
+        NXEditor *fixture = [[NXEditor alloc] initWithFrame:NSMakeRect(0,0,900,450)];
+        auto send = [&](unsigned msg, uintptr_t w, intptr_t l) { return Send(fixture,msg,w,l); };
+        send(SCI_SETCODEPAGE, SC_CP_UTF8, 0);
+        NoteQu::testRichCases(send, Check);
+        NoteQu::Tests::LayoutCases(send, Check);
+    }
     NSData *sidecar = NXCompanion(Text(doc.editor), State(doc.editor));
     NoteQu::State decoded;
     Check(NXReadCompanion(sidecar, Sample(), decoded), "Windows-compatible companion round trip");
@@ -256,26 +305,51 @@ static void CaptureEditor(NSWindow *window, NSString *name) {
     [pasted.editor findAndReplaceText:@"recovery" byText:@"restore" matchCase:YES wholeWord:NO doAll:YES];
     Check([pasted.editor.string containsString:@"restore text"], "native replace");
     [self.tabs selectTabViewItem:doc.tab];
-    NSString *path = [self.storage.directory stringByAppendingPathComponent:@"sample.txt"];
-    Check([self saveDocument:doc path:path error:&error], "save document and formatting companion");
+    NSString *path = [self.storage.directory stringByAppendingPathComponent:@"sample.notequ"];
+    Check([self saveDocument:doc path:path error:&error], "save single-file native document");
     Check(!doc.dirty, "successful save clears dirty state");
-    Check([[NSData dataWithContentsOfFile:path] isEqual:Sample()], "saved document bytes unchanged");
-    Check(NXReadCompanion([NSData dataWithContentsOfFile:[path stringByAppendingString:@".notex"]], Sample(), decoded), "saved companion matches document");
+    NoteQu::RichDocument savedNote;
+    NSData *savedBytes = [NSData dataWithContentsOfFile:path];
+    Check(NXDecodeDocument(savedBytes, savedNote, &error) && savedNote.version == NoteQu::Version::V2 &&
+          [[NSData dataWithBytes:savedNote.utf8.data() length:savedNote.utf8.size()] isEqual:Sample()] &&
+          savedNote.state.runs == State(doc.editor).runs, "native document restores text and formatting");
+    Check(![NSFileManager.defaultManager fileExistsAtPath:[path stringByAppendingString:@".notex"]], "native save creates no companion");
+    error = nil;
+    Check(!NXWriteChecked(Sample(), path, NSData.data, &error) && [[NSData dataWithContentsOfFile:path] isEqual:savedBytes],
+          "new target appearing during write is never replaced");
+    error = nil;
     NSString *copy = [self.storage.directory stringByAppendingPathComponent:@"copy.txt"];
     Check(NXWrite(Sample(), copy, &error), "prepare external document");
     Check(NXWrite(sidecar, [copy stringByAppendingString:@".notex"], &error), "prepare external companion");
     Check([self openPath:copy error:&error], "open document through native file path");
     Check(State(self.current.editor).runs.size() == 1, "open restores companion formatting");
+    NSString *copyNative = [self.storage.directory stringByAppendingPathComponent:@"copy.notequ"];
+    Check([self saveDocument:self.current path:copyNative error:&error] &&
+          [[NSData dataWithContentsOfFile:copy] isEqual:Sample()] &&
+          [[NSData dataWithContentsOfFile:[copy stringByAppendingString:@".notex"]] isEqual:sidecar],
+          "legacy migration preserves plain file and matching companion");
+    NSString *copyAgain = [self.storage.directory stringByAppendingPathComponent:@"copy-again.notequ"];
+    Check([self saveDocument:self.current path:copyAgain copy:YES error:&error] &&
+          [self.current.path isEqual:copyNative] && [[NSData dataWithContentsOfFile:copyAgain] isEqual:savedBytes],
+          "Save a Copy preserves document identity");
+    NoteQu::State newStyle;
+    newStyle.blocks[0].align = 1;
+    NSData *sessionFormat = NXCompanion(Sample(), newStyle);
+    NoteQu::State recovered;
+    Check(NXReadCompanion(sessionFormat, Sample(), recovered) && recovered.blocks == newStyle.blocks,
+          "private session snapshot restores block-only edits");
     Check(NXWrite([@"external edit" dataUsingEncoding:NSUTF8StringEncoding], path, &error), "simulate external edit");
     error = nil;
     Check(![self saveDocument:doc path:path error:&error], "refuse overwriting externally modified file");
     Check([[[NSString alloc] initWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqual:@"external edit"], "external edit remains intact");
     error = nil;
-    Check(![self saveDocument:doc path:[self.storage.directory stringByAppendingPathComponent:@"missing/subfolder/file.txt"] error:&error], "failed file write is reported");
-    NSString *collision = [self.storage.directory stringByAppendingPathComponent:@"collision.txt"];
+    Check(![self saveDocument:doc path:[self.storage.directory stringByAppendingPathComponent:@"missing/subfolder/file.notequ"] error:&error], "failed file write is reported");
+    NSString *collision = [self.storage.directory stringByAppendingPathComponent:@"collision.notequ"];
     Check(NXWrite([@"unrelated" dataUsingEncoding:NSUTF8StringEncoding], [collision stringByAppendingString:@".notex"], &error), "prepare companion collision");
     error = nil;
-    Check(![self saveDocument:doc path:collision error:&error] && ![NSFileManager.defaultManager fileExistsAtPath:collision], "companion collision prevents document overwrite");
+    Check([self saveDocument:doc path:collision error:&error] &&
+          [[NSData dataWithContentsOfFile:[collision stringByAppendingString:@".notex"]] isEqual:[@"unrelated" dataUsingEncoding:NSUTF8StringEncoding]],
+          "an unrelated companion remains untouched");
     error = nil;
     NXStorage *locked = [[NXStorage alloc] initWithDirectory:self.storage.directory error:&error];
     Check(!locked && error, "profile lock prevents concurrent writers");

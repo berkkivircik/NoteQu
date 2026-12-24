@@ -36,6 +36,20 @@ are omitted. Press **Command+Z** once to undo the text and formatting together.
 NoteQu pastes plain text when the source provides no formatting, when the
 formatting does not match the copied text, or when you paste at multiple cursors.
 
+### Rich editing in the development build
+
+Use **Command+V** to paste. **Settings > Paste** offers Keep Source Formatting,
+Match Destination, Text Only, Paste Without Colors, and Paste Special. The
+temporary Paste Options menu can change a recent rich insertion. Escape
+dismisses the menu. Copy offers supported styles to other apps through HTML
+and RTF along with plain text and a NoteQu representation.
+
+Use **Format** to edit superscript, subscript, small caps, character spacing,
+underline styles, strikethrough, paragraph alignment, indents, spacing, and
+lists. Reset text color, background, or highlight individually. Custom reset
+applies multiple choices in one undo step. Clear all formatting keeps link
+addresses. Remove a link separately to retain its displayed text.
+
 ## Documents and updates
 
 Session snapshots, including unsaved text, formatting, cursor positions, bookmarks,
@@ -51,8 +65,12 @@ asks whether to save or discard unsaved changes. Snapshots run while you edit;
 an abrupt power failure can still lose edits since the last completed snapshot.
 Save important work to a document and maintain backups.
 
-Saved formatting uses the same `.notex` companion format as Windows. Keep the
-document and its companion together. A missing font may be substituted by macOS.
+The development build saves new notes in a single `.notequ` file shared with
+Windows. Formatting a plain file brings up a native save suggestion that
+preserves the source. NoteQu reads matching legacy companions and leaves them
+in place. A version upgrade requires confirmation on the first incompatible
+save and updates the same native file. Older versions may not open it.
+A missing font may be substituted by macOS.
 Windows session.xml files and absolute Windows paths are not imported.
 
 ## Build
@@ -120,9 +138,8 @@ run the search again if you change the query or replacement.
 
 Apply Previewed Replacements asks for confirmation. It checks that the searched
 content is still current, skips dirty saved tabs and externally changed files,
-backs up original documents and formatting companions, then saves through the
-normal NoteQu path. UTF-16 BOMs, formatting companions, and file permission bits
-are preserved. Open Documents results, including dirty saved tabs and untitled tabs, are edited
+backs up original documents, and stores legacy formatting in the private
+recovery journal. The operation preserves UTF-16 BOMs and file permissions. Open Documents results, including dirty saved tabs and untitled tabs, are edited
 with a single undo action and are not silently saved to disk. Successful changes remain applied if another file fails;
 the result report lists skipped files and errors.
 
@@ -132,7 +149,7 @@ Backups, `recovery.json`, and `report.json` are stored under
 The recovery map is written before each file is changed, so original paths remain
 available if the app stops during a batch. The final report records outcomes. Keep these backups
 until you have reviewed the changes. Restore copies only after closing the file
-in NoteQu, and keep its formatting companion beside it.
+in NoteQu. Leave any preexisting legacy companion in its original location.
 
 Search is cancellable and bounded to 10,000 files and 20,000 matches. Unsupported
 encodings, binary files, unreadable files, symbolic links, application bundles,
@@ -201,7 +218,7 @@ use JSON; Windows session, shortcut, menu, macro, UDL, and theme configuration f
 are not automatically imported. Notepad++ project workspace XML and NoteQu formatting
 companions are supported as described above. Both Boost.Regex and ICU are selectable; expressions must match the selected engine.
 Macro parity and Windows settings/data migration are outside this release. Existing
-native macro records remain readable for backward compatibility. The interface is US English.
+native macro records remain readable for backward compatibility. New formatting controls include English, Turkish, and Spanish labels. Other parts of the interface use US English.
 Files use UTF-8, BOM-marked UTF-16, or an explicitly selected legacy encoding.
 Undefined bytes and unrepresentable characters are rejected rather than silently converted. The Windows release remains available separately.
 

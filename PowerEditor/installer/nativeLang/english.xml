@@ -1504,7 +1504,14 @@ Load anyway?"/>
 		</Dialog>
 		<MessageBox>
 			<NoteQuDocumentInvalid title="Open NoteQu document" message="This NoteQu document could not be read. It may be damaged or use an unsupported format."/>
-			<NoteQuExportPlain title="Export Plain Text" message="Save a plain-text copy without embedded links? The linked document will remain open."/>
+			<NoteQuExportPlain title="Export Plain Text" message="Save a plain-text copy without formatting or embedded links? The original document will remain open."/>
+			<NoteQuUpgrade title="Update NoteQu Document" message="Saving these features will update “$STR_REPLACE$”. Older versions of NoteQu may no longer open it. Update and save?"/>
+			<NoteQuRenameRich title="Cannot Rename File" message="Use Save As to save this file as a .notequ document with its formatting and links."/>
+			<NoteQuRenameCompanion title="Cannot Rename File" message="This file stores formatting for another document. Choose a different name."/>
+			<NoteQuChanged title="Save Failed" message="This file changed outside NoteQu. Use Save As to keep your edits without overwriting it."/>
+			<NoteQuAnsiConversion title="Convert to UTF-8" message="Saving this ANSI file as a NoteQu document clears its undo history. Continue?"/>
+			<NoteQuRecoveryFailed title="Save" message="The latest edits to “$STR_REPLACE$” could not be backed up. Save the document now? Choosing No discards those edits."/>
+			<NoteQuSaveInvalid title="Save Failed" message="The document contains invalid text or formatting, or exceeds the NoteQu size limits. Your edits are still open."/>
 			<!-- $INT_REPLACE$ and $STR_REPLACE$ are place holders, don't translate these place holders. -->
 			<ContextMenuXmlEditWarning title="Editing contextMenu" message="Editing contextMenu.xml allows you to modify your Notepad++ popup context menu.
 You have to restart your Notepad++ to take effect after modifying contextMenu.xml."/>

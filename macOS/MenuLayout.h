@@ -3,6 +3,7 @@
 @interface NXMenuLayout : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
 @property(nonatomic, readonly) NSDictionary *settings;
 @property(copy) BOOL (^commit)(NSError **error);
+@property(copy) void (^rendered)(NSMenu *menu);
 - (instancetype)initWithMenu:(NSMenu *)menu settings:(NSDictionary *)settings;
 - (void)apply;
 - (BOOL)setLayout:(NSDictionary *)settings error:(NSError **)error;

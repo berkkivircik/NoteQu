@@ -4,6 +4,13 @@
 - (BOOL)insertEditorNewline:(ScintillaView *)view {
     if (Send(view, SCI_GETREADONLY)) return YES;
     if (Send(view, SCI_AUTOCACTIVE)) return NO;
+    NoteQu::ParagraphStyle paragraph;
+    Send(view,NoteQu::GetBlock,Send(view,SCI_GETSELECTIONSTART),reinterpret_cast<sptr_t>(&paragraph));
+    if (paragraph.kind && Send(view,SCI_GETSELECTIONS)==1) {
+        // Let the common editor split a structural list or exit an empty item.
+        Send(view,SCI_NEWLINE);
+        return YES;
+    }
     struct Edit { sptr_t start, end, caret; std::string value; };
     std::string text(static_cast<const char *>(Text(view).bytes), Text(view).length);
     std::vector<Edit> edits;
@@ -43,27 +50,6 @@
     Send(view, SCI_SCROLLCARET); [self updateControls]; return YES;
 }
 - (void)toggleList:(BOOL)numbered {
-    ScintillaView *view = self.current.editor;
-    if (Send(view, SCI_GETREADONLY)) return;
-    auto start = Send(view, SCI_GETSELECTIONSTART), end = Send(view, SCI_GETSELECTIONEND);
-    auto first = Send(view, SCI_LINEFROMPOSITION, start), last = Send(view, SCI_LINEFROMPOSITION, end);
-    if (end > start && last > first && end == Send(view, SCI_POSITIONFROMLINE, last)) --last;
-    std::string text(static_cast<const char *>(Text(view).bytes), Text(view).length);
-    bool remove = true;
-    for (auto line = first; line <= last; ++line) {
-        auto p = NXParseList(std::string_view(text).substr(Send(view, SCI_POSITIONFROMLINE, line)));
-        if (!p.end || p.numbered != numbered) remove = false;
-    }
-    Send(view, SCI_BEGINUNDOACTION);
-    for (auto line = last; line >= first; --line) {
-        auto pos = Send(view, SCI_POSITIONFROMLINE, line);
-        auto p = NXParseList(std::string_view(text).substr(pos));
-        std::string value = remove ? "" : numbered ? std::to_string(line - first + 1) + ". " : "\xe2\x80\xa2 ";
-        Send(view, SCI_SETTARGETRANGE, pos + p.indent, pos + (p.end ? p.end : p.indent));
-        Send(view, SCI_REPLACETARGET, value.size(), reinterpret_cast<sptr_t>(value.data()));
-    }
-    Send(view, SCI_ENDUNDOACTION);
-    Send(view, SCI_SETSEL, Send(view, SCI_POSITIONFROMLINE, first), Send(view, SCI_GETLINEENDPOSITION, last));
-    [self.window makeFirstResponder:view]; [self tick:nil];
+    [self applyRichAction:numbered ? NoteQu::Action::DecimalList : NoteQu::Action::Bullet];
 }
 @end

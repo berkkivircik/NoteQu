@@ -5,6 +5,9 @@
 #define NOMINMAX
 #include "NoteQuFormat.h"
 #include "NoteQuDocument.h"
+#include "../../../scintilla/test/notequ/StorageCases.h"
+#include "../../../scintilla/test/notequ/TransferCases.h"
+#include "../../../scintilla/test/notequ/RichCases.h"
 #include "NoteQuToolbarLayout.h"
 #include "MISC/Common/NppConstants.h"
 #include "Scintilla.h"
@@ -96,7 +99,10 @@ int main() {
     fixture.resize(fixture.find_last_of(L"\\/") + 1);
     testToolbarLayout(fixture + L"toolbar-layout-" +
                       std::to_wstring(GetCurrentProcessId()) + L".cfg");
-    fixture += L"native-sidecar-fixture.txt";
+    NoteQu::storageCases(check, calc_sha_256);
+    NoteQu::testTransferCases();
+    check(true,"portable clipboard cases");
+    fixture += L"native-sidecar-fixture-" + std::to_wstring(GetCurrentProcessId()) + L".txt";
     auto instance = GetModuleHandle(nullptr);
     check(Scintilla_RegisterClasses(instance) != 0,
           "register native Scintilla");
@@ -111,6 +117,9 @@ int main() {
     auto send = [&](UINT m, WPARAM w = 0, LPARAM l = 0) {
       return SendMessage(editor, m, w, l);
     };
+    send(SCI_SETCODEPAGE,SC_CP_UTF8);
+    NoteQu::testRichCases(send,check);
+    send(SCI_SETEOLMODE,SC_EOL_CRLF);
     auto text = [&]() {
       std::string s(static_cast<size_t>(send(SCI_GETLENGTH)) + 1, 0);
       send(SCI_GETTEXT, s.size(), reinterpret_cast<LPARAM>(s.data()));
@@ -282,7 +291,7 @@ int main() {
     }
     reset("alpha beta\r\ngamma");
     NoteQu::Format f;
-    f.mask = NoteQu::All;
+    f.mask = NoteQu::LegacyAll;
     f.bold = true;
     f.italic = true;
     f.underline = true;
@@ -337,11 +346,7 @@ int main() {
     check(!apply(0, 5, NoteQu::Format{}, NoteQu::All),
           "read-only format rejected");
     send(SCI_SETREADONLY, 0);
-    check(NoteQu::saveSidecar(editor, fixture.c_str()), "atomic sidecar save");
     NoteQu::Restore empty;
-    send(NoteQu::SetState, 0, reinterpret_cast<LPARAM>(&empty));
-    NoteQu::loadSidecar(editor, fixture.c_str());
-    check(query(0, 5).value == f, "sidecar restores combined format");
     const auto newCompanion = NoteQu::sidecarPath(fixture.c_str());
     const auto oldCompanion = NoteQu::previousSidecarPath(fixture.c_str());
     auto readBytes = [](const std::wstring &path) {
@@ -354,6 +359,20 @@ int main() {
       stream.close();
       return static_cast<bool>(stream);
     };
+    NoteQu::State companionState;
+    send(NoteQu::GetState, 0, reinterpret_cast<LPARAM>(&companionState));
+    const auto originalDigest = NoteQu::textDigest(editor);
+    const auto companionBytes = [&](const NoteQu::State &current) {
+      std::string bytes = "NOTEXSC1";
+      bytes.append(reinterpret_cast<const char *>(originalDigest.data()), originalDigest.size());
+      return bytes + NoteQu::encode(current);
+    };
+    check(writeBytes(newCompanion, companionBytes(companionState)), "seed historical Windows companion");
+    send(NoteQu::SetState, 0, reinterpret_cast<LPARAM>(&empty));
+    NoteQu::loadSidecar(editor, fixture.c_str());
+    check(query(0, 5).value == f, "sidecar restores combined format");
+    check(NoteQu::isLegacyCompanion(newCompanion.c_str()) && !NoteQu::isLegacyCompanion(fixture.c_str()),
+          "rename protects a legacy companion target but permits ordinary names");
     {
       const auto path = fixture + L".notequ";
       const auto exported = fixture + L".export.txt";
@@ -379,8 +398,12 @@ int main() {
       check(!NoteQu::writeDocument(path.c_str(), {}, false, NoteQu::DocumentWrite::CreateNew) && readBytes(path) == original,
             "create-empty never replaces an existing native document");
       check(NoteQu::saveDocument(editor, exported.c_str(), CP_UTF8, true) && NoteQu::isDocumentSnapshot(exported.c_str()) &&
-            NoteQu::readDocument(exported.c_str(), reopened) && reopened.metadata.state.links.front() == link,
+            NoteQu::readDocument(exported.c_str(), reopened, true) && reopened.metadata.state.links.front() == link,
             "upgraded recovery keeps its existing session filename and restores links");
+      const auto stale = reopened.origin;
+      check(!NoteQu::writeDocumentFile(path.c_str(), "bad", NoteQu::DocumentWrite::Replace, &stale) &&
+            GetLastError() == ERROR_REVISION_MISMATCH && readBytes(path) == original,
+            "changed destination blocks atomic replacement");
       original[16] ^= 1;
       check(writeBytes(path, original) && !NoteQu::readDocument(path.c_str(), reopened),
             "document integrity check rejects corrupted text");
@@ -397,6 +420,11 @@ int main() {
       check(!NoteQu::validDocumentText(ansi, mapped), "reject range splitting a UTF-8 character");
       mapped.links[0] = {0, 2, link.target};
       check(!NoteQu::validDocumentText("x\r\ny", mapped), "reject link splitting a CRLF pair");
+      std::string paragraph = "caf\xe9\r\nx";
+      NoteQu::State blocks;
+      blocks.blocks[6].align = 2;
+      check(NoteQu::convertDocumentText(paragraph, blocks, 1252) && blocks.blocks.at(7).align == 2 &&
+            NoteQu::validDocumentText(paragraph, blocks), "ANSI conversion maps paragraph starts");
       send(SCI_UNDO);
       check(!send(NoteQu::HasLinks), "restore original test state after document checks");
       DeleteFileW(path.c_str());
@@ -404,24 +432,31 @@ int main() {
     }
     auto oldBytes = readBytes(newCompanion);
     check(oldBytes.substr(0, 8) == "NOTEXSC1" && oldBytes.substr(40, 8) == std::string("NOTEX01\0", 8),
-          "new companion files use NoteQu signatures");
+          "legacy Windows fixture uses its original signatures");
     oldBytes.replace(0, 8, "NPPSIDE1");
     oldBytes.replace(40, 8, std::string(NoteQu::previousWireMagic, 8));
     check(writeBytes(oldCompanion, oldBytes) && DeleteFileW(newCompanion.c_str()),
           "prepare a previous-release companion fixture");
     send(NoteQu::SetState, 0, reinterpret_cast<LPARAM>(&empty));
     NoteQu::loadSidecar(editor, fixture.c_str());
-    check(query(0, 5).value == f && readBytes(newCompanion) == oldBytes,
-          "previous companion restores all attributes with unchanged bytes");
-    check(GetFileAttributesW(oldCompanion.c_str()) == INVALID_FILE_ATTRIBUTES,
-          "validated previous companion is renamed to the NoteQu extension");
-    check(writeBytes(oldCompanion, "unrelated companion content"), "prepare a companion collision fixture");
+    check(NoteQu::isLegacyCompanion(oldCompanion.c_str()), "rename also protects the older companion signature");
+    check(query(0, 5).value == f && readBytes(oldCompanion) == oldBytes && !std::filesystem::exists(newCompanion),
+          "previous companion restores all attributes without renaming");
+    companionState.links = {{0, 5, "https://example.test/legacy"}};
+    const auto macBytes = companionBytes(companionState);
+    check(writeBytes(newCompanion, macBytes), "seed historical Mac companion");
     NoteQu::loadSidecar(editor, fixture.c_str());
-    check(query(0, 5).value == f && readBytes(oldCompanion) == "unrelated companion content",
-          "a current companion wins without overwriting a conflicting previous file");
+    check(query(0, 5).value == f && send(NoteQu::HasLinks) && readBytes(oldCompanion) == oldBytes &&
+          readBytes(newCompanion) == macBytes, "legacy_mac_companion_link");
+    auto mismatched = macBytes;
+    mismatched[8] ^= 1;
+    check(writeBytes(newCompanion, mismatched), "seed mismatched digest");
+    NoteQu::loadSidecar(editor, fixture.c_str());
+    check(!send(NoteQu::HasLinks) && !query(0, 5).value.mask && readBytes(newCompanion) == mismatched,
+          "legacy_digest_mismatch");
+    DeleteFileW(newCompanion.c_str());
+    NoteQu::loadSidecar(editor, fixture.c_str());
     DeleteFileW(oldCompanion.c_str());
-    check(NoteQu::saveSidecar(editor, fixture.c_str()) && readBytes(newCompanion).substr(0, 8) == "NOTEXSC1",
-          "saving an upgraded companion writes the new NoteQu format");
     NoteQu::State state;
     send(NoteQu::GetState, 0, reinterpret_cast<LPARAM>(&state));
     auto packed = NoteQu::encode(state);
@@ -733,12 +768,12 @@ int main() {
     check(query(5, 5).value.mask == 0, "restoring document state clears typing choice");
 
     reset("snapshot text");
-    check(NoteQu::saveSidecar(editor, fixture.c_str()), "save initial unformatted snapshot");
+    check(NoteQu::saveDocument(editor, fixture.c_str(), CP_UTF8, true), "save initial unformatted snapshot");
     auto formatEvents = formatNotifications;
     apply(0, 8, f, NoteQu::All);
     check(formatNotifications > formatEvents,
           "format-only change after snapshot emits backup notification");
-    check(NoteQu::saveSidecar(editor, fixture.c_str()), "save format-only snapshot update");
+    check(NoteQu::saveDocument(editor, fixture.c_str(), CP_UTF8, true), "save format-only snapshot update");
     formatEvents = formatNotifications;
     send(SCI_UNDO);
     check(formatNotifications > formatEvents && query(0, 8).value.mask == 0,
@@ -748,8 +783,12 @@ int main() {
     check(formatNotifications > formatEvents && query(0, 8).value == f,
           "format-only redo emits backup notification");
     reset("snapshot text");
-    NoteQu::loadSidecar(editor, fixture.c_str());
-    check(query(0, 8).value == f, "snapshot reload restores format without text edits");
+    NoteQu::DocumentContent snapshot;
+    check(NoteQu::readDocument(fixture.c_str(), snapshot, true) && snapshot.text == text() &&
+          send(NoteQu::SetState, 0, reinterpret_cast<LPARAM>(&snapshot.metadata)) &&
+          query(0, 8).value == f && !std::filesystem::exists(newCompanion),
+          "snapshot reload restores format without text edits or a companion");
+    DeleteFileW(fixture.c_str());
     formatEvents = formatNotifications;
     send(SCI_STARTSTYLING, 0);
     send(SCI_SETSTYLING, 8, 7);

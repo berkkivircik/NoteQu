@@ -43,6 +43,7 @@ static BOOL ValidLayout(NSDictionary *value) {
         NSString *local = item.submenu ? [@"menu:" stringByAppendingString:item.title] :
             [NSString stringWithFormat:@"%@:%ld", NSStringFromSelector(item.action) ?: item.title, (long)item.tag];
         if(item.action==NSSelectorFromString(@"chooseBuiltinLanguage:")&&[item.representedObject isKindOfClass:NSString.class])local=[@"language:" stringByAppendingString:item.representedObject];
+        if ([item.identifier hasPrefix:@"notequ."]) local = item.identifier;
         NSString *key = [parent stringByAppendingFormat:@"/%@", local];
         BOOL locked = ([parent isEqual:@""] && result.count == 0) ||
             item.action == @selector(terminate:) || item.action == NSSelectorFromString(@"customizeMenus:") ||
@@ -89,7 +90,11 @@ static BOOL ValidLayout(NSDictionary *value) {
     }
     return menu;
 }
-- (void)apply { NSApp.mainMenu = [self render:_nodes parent:@""]; }
+- (void)apply {
+    NSMenu *menu = [self render:_nodes parent:@""];
+    if (self.rendered) self.rendered(menu);
+    else NSApp.mainMenu = menu;
+}
 - (BOOL)setLayout:(NSDictionary *)settings error:(NSError **)error {
     if (!ValidLayout(settings)) { if (error) *error = NXError(@"The menu layout is invalid."); return NO; }
     NSDictionary *previous = _settings;

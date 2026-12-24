@@ -94,6 +94,9 @@ static BOOL StringMacroMessage(unsigned message) {
     if(!self.sidebarVisible)[self.window makeFirstResponder:self.current.editor];[self tick:nil];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if(item.action==@selector(richCommand:) || item.action==@selector(toggleFormat:) ||
+       item.action==@selector(makeList:) || item.action==@selector(pasteMode:) ||
+       item.action==@selector(showPasteOptions:)) return [self validateRichCommand:item];
     if(item.action==@selector(showPanel:))item.state=self.sidebarVisible&&self.workspace.activePanel==item.tag?NSControlStateValueOn:NSControlStateValueOff;
     else if(item.action==@selector(toggleSidebar:))item.state=self.sidebarVisible?NSControlStateValueOn:NSControlStateValueOff;
     return YES;
@@ -107,6 +110,8 @@ static BOOL StringMacroMessage(unsigned message) {
 - (void)customizeMenus:(id)sender { [self.menuLayout customizeForWindow:self.window]; }
 - (void)resetMenus:(id)sender { [self.menuLayout reset]; }
 - (void)applyPreferences:(NXDocument *)doc {
+    auto policy=NXPastePolicy(self.preferences);
+    Send(doc.editor,NoteQu::SetPastePolicy,0,reinterpret_cast<sptr_t>(&policy));
     NSString *font = [self.preferences[@"font"] isKindOfClass:NSString.class] ? self.preferences[@"font"] : @"JetBrains Mono";
     double size = std::clamp<double>([self.preferences[@"fontSize"] doubleValue], 6, 96);
     Send(doc.editor, SCI_STYLESETFONT, STYLE_DEFAULT, reinterpret_cast<sptr_t>(font.UTF8String));
@@ -335,11 +340,8 @@ static BOOL StringMacroMessage(unsigned message) {
     if (!data || !NXWrite(data, panel.URL.path, &error)) Alert(error.localizedDescription);
 }
 - (void)copyRichText:(id)sender {
-    NSAttributedString *all = [self formattedDocument]; NSRange range = self.current.editor.selectedRange;
-    if (NSMaxRange(range) > all.length) return;
-    NSAttributedString *text = [all attributedSubstringFromRange:range];
-    NSData *rtf = [text dataFromRange:NSMakeRange(0, text.length) documentAttributes:@{NSDocumentTypeDocumentAttribute:NSRTFTextDocumentType} error:nil];
-    NSPasteboard *board = NSPasteboard.generalPasteboard; [board clearContents]; [board setString:text.string forType:NSPasteboardTypeString]; if (rtf) [board setData:rtf forType:NSPasteboardTypeRTF];
+    // The editor exports a single clipped selection, including links and lists.
+    Send(self.current.editor, SCI_COPY);
 }
 - (void)printDocument:(id)sender {
     NSPrintInfo *info = [NSPrintInfo.sharedPrintInfo copy]; info.horizontalPagination = NSPrintingPaginationModeFit;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "NoteQuFormat.h"
+#include "NoteQuTransfer.h"
 #include <charconv>
 #include <cmath>
 #include <memory>
@@ -12,7 +12,7 @@
 
 namespace NoteQu::ClipboardImport {
 using View = std::string_view;
-constexpr size_t maxBytes = 16 * 1024 * 1024;
+constexpr size_t maxBytes = clipboardExternalLimit;
 constexpr size_t maxRuns = 100000;
 
 inline View trim(View v) {
@@ -89,42 +89,40 @@ inline bool toUtf8Offsets(State &state, View text) {
 	return UTF8IsValid(text) && convert(state.runs) && convert(state.links);
 }
 
-// The Unicode clipboard flavor owns the text. Match visible characters in order,
-// allowing Office table delimiters and browser whitespace to differ from markup.
+inline bool webTarget(const std::string &target) {
+	if (!validLinkTarget(target) || target.find_first_of(" \"<>\\") != View::npos)
+		return false;
+	const auto scheme = lower(View(target).substr(0,8));
+	const size_t prefix = scheme == "https://" ? 8 : scheme.substr(0,7) == "http://" ? 7 : 0;
+	const auto authority = View(target).substr(prefix);
+	return prefix && !authority.empty() && authority.find_first_of("/?#:") != 0;
+}
+
+// Accumulate UTF-8 offsets at emission time. No text from one representation
+// is paired with positions computed against another representation.
 class Builder {
-	std::wstring_view plain;
-	size_t cursor = 0;
 	Formatting result;
-	static bool space(wchar_t c) noexcept {
-		return c == 160 || c == ' ' || (c >= '\t' && c <= '\r') || (c >= 0x2000 && c <= 0x200a);
-	}
+	size_t linkBytes = 0;
 public:
-	explicit Builder(std::wstring_view text) : plain(text) {}
-	bool append(std::wstring_view text, const Format &format, const std::string &link = {}) {
-		size_t first = plain.size();
-		for (const auto c : text) {
-			if (space(c)) {
-				// Leave line and cell separators to the source text. A style must never split CRLF.
-				if (c == '\r' || c == '\n' || c == '\t')
-					continue;
-				if (cursor < plain.size() && (plain[cursor] == c ||
-					((plain[cursor] == ' ' || plain[cursor] == 160) && (c == ' ' || c == 160)))) {
-					first = std::min(first, cursor);
-					++cursor;
-				}
-				continue;
-			}
-			while (cursor < plain.size() && space(plain[cursor]))
-				++cursor;
-			if (cursor == plain.size() || plain[cursor] != c)
-				return false;
-			first = std::min(first, cursor++);
-		}
-		if (first == plain.size())
+	std::string text;
+	Position position() const noexcept { return static_cast<Position>(text.size()); }
+	bool block(Position start, const ParagraphStyle &paragraph) {
+		if (paragraph == ParagraphStyle{})
 			return true;
+		if (!validParagraph(paragraph) || result.state.blocks.size() >= maxRuns)
+			return false;
+		result.state.blocks[start] = paragraph;
+		return true;
+	}
+	bool append(View value, const Format &format, const std::string &link = {}) {
+		if (value.empty())
+			return true;
+		if (value.size() > maxBytes-text.size())
+			return false;
 		auto &state = result.state;
-		const auto start = static_cast<Position>(first);
-		const auto end = static_cast<Position>(cursor);
+		const auto start = position();
+		text += value;
+		const auto end = position();
 		if (format.mask) {
 			const unsigned id = result.intern(format);
 			if (!state.runs.empty() && state.runs.back().end == start && state.runs.back().style == id)
@@ -135,17 +133,20 @@ public:
 		if (!link.empty()) {
 			if (!state.links.empty() && state.links.back().end == start && state.links.back().target == link)
 				state.links.back().end = end;
-			else
+			else {
+				linkBytes += link.size();
+				if (linkBytes > maxBytes)
+					return false;
 				state.links.push_back({start, end, link});
+			}
 		}
 		return state.formats.size() <= 4096 && state.runs.size() + state.links.size() <= maxRuns;
 	}
-	bool finish(State &state) {
-		while (cursor < plain.size() && space(plain[cursor]))
-			++cursor;
-		if (cursor != plain.size() || (result.state.runs.empty() && result.state.links.empty()))
+	bool finish(Fragment &fragment) {
+		if (text.empty())
 			return false;
-		state = std::move(result.state);
+		fragment.text = std::move(text);
+		fragment.state = std::move(result.state);
 		return true;
 	}
 };
@@ -306,7 +307,39 @@ inline bool fontSize(Format &f, View v) {
 	return true;
 }
 
-inline void declarations(Format &f, View css) {
+inline int cssLength(View value, const Format &font) {
+	double n = 0;
+	if (!decimal(value,n))
+		return 0;
+	if (value == "px") n *= 75;
+	else if (value == "pt") n *= 100;
+	else if (value == "cm") n *= 7200/2.54;
+	else if (value == "in") n *= 7200;
+	else if (value == "mm") n *= 720/2.54;
+	else if (value == "em") n *= font.mask & Size ? font.size : 1200;
+	else return 0;
+	return static_cast<int>(std::round(std::clamp(n,-144000.,144000.)));
+}
+
+inline int number(View raw, int fallback=1) {
+	int n = 0;
+	if (raw.empty() || std::from_chars(raw.data(),raw.data()+raw.size(),n).ec != std::errc{})
+		return fallback;
+	return std::clamp(n,1,1000000);
+}
+
+struct Element {
+	std::string tag;
+	Format format;
+	std::string link;
+	ParagraphStyle paragraph;
+	bool hidden = false, pre = false, firstItem = true, complete = false;
+	int listKind = 0;
+};
+
+inline void declarations(Element &element, View css) {
+	auto &f = element.format;
+	auto &p = element.paragraph;
 	while (!css.empty()) {
 		auto v = take(css, ';');
 		const auto key = lower(take(v, ':'));
@@ -314,7 +347,62 @@ inline void declarations(Format &f, View css) {
 		if (v.empty())
 			continue;
 		const auto value = lower(v);
-		if (key == "font-family") {
+		if (key == "vertical-align") {
+			f.mask |= Baseline;
+			f.baseline = value == "super" ? 1 : value == "sub" ? -1 : 0;
+		} else if (key == "font-variant" || key == "font-variant-caps") {
+			f.mask |= SmallCaps;
+			f.smallCaps = value == "small-caps";
+		} else if (key == "letter-spacing") {
+			f.mask |= Tracking;
+			f.tracking = std::clamp(cssLength(value,f), -9600, 9600);
+		} else if (key == "text-decoration-style") {
+			f.underlineStyle = value == "double" ? 1 : value == "dotted" ? 2 :
+				value == "dashed" ? 3 : value == "wavy" ? 4 : 0;
+		} else if (key == "mso-style-textline-through" || key == "mso-double-strike") {
+			f.doubleStrike = value == "double" || value == "yes";
+			if (f.doubleStrike) {
+				f.mask |= Strike;
+				f.strike = true;
+			}
+		} else if (key == "text-align") {
+			p.align = value == "center" ? 1 : value == "right" ? 2 : value == "justify" ? 3 : 0;
+		} else if (key == "margin-left" || key == "padding-left") {
+			p.left = std::max(0,cssLength(value,f));
+		} else if (key == "margin-right" || key == "padding-right") {
+			p.right = std::max(0,cssLength(value,f));
+		} else if (key == "text-indent") {
+			p.first = cssLength(value,f);
+		} else if (key == "margin-top") {
+			p.before = std::max(0,cssLength(value,f));
+		} else if (key == "margin-bottom") {
+			p.after = std::max(0,cssLength(value,f));
+		} else if (key == "line-height") {
+			View unit = value;
+			double spacing = 0;
+			if (decimal(unit, spacing) && spacing > 0) {
+				if (unit.empty()) spacing *= 100;
+				else if (unit != "%") spacing = cssLength(value,f)*100.0 / (f.mask & Size ? f.size : 1200);
+				if (spacing > 0)
+					p.lineSpacing = static_cast<int>(std::round(std::clamp(spacing,25.,1000.)));
+			}
+		} else if (key == "white-space") {
+			element.pre = value.substr(0,3) == "pre";
+		} else if (key == "list-style-type") {
+			element.listKind = value == "lower-alpha" || value == "lower-latin" ? 4 :
+				value == "upper-alpha" || value == "upper-latin" ? 5 :
+				value == "lower-roman" ? 6 : value == "upper-roman" ? 7 : value == "decimal" ? 2 : 1;
+		} else if ((key == "display" && value == "none") || (key == "mso-list" && value == "ignore")) {
+			element.hidden = true;
+		} else if (key == "mso-list" && value[0] == 'l') {
+			const auto level = value.find("level");
+			const auto lfo = value.find("lfo");
+			if (level != View::npos) {
+				p.listId = 1000001 + number(View(value).substr(lfo == View::npos ? 1 : lfo+3));
+				p.level = std::min(8, number(View(value).substr(level+5))-1);
+				p.kind = 2;
+			}
+		} else if (key == "font-family") {
 			family(f, v);
 		} else if (key == "font-size") {
 			fontSize(f, v);
@@ -330,6 +418,10 @@ inline void declarations(Format &f, View css) {
 			f.mask |= Underline | Strike;
 			f.underline = value.find("underline") != std::string::npos;
 			f.strike = value.find("line-through") != std::string::npos;
+			if (value.find("double") != View::npos) f.underlineStyle = 1;
+			if (value.find("dotted") != View::npos) f.underlineStyle = 2;
+			if (value.find("dashed") != View::npos) f.underlineStyle = 3;
+			if (value.find("wavy") != View::npos) f.underlineStyle = 4;
 		} else if (key == "font") {
 			while (!v.empty()) {
 				auto token = take(v, ' ');
@@ -414,12 +506,6 @@ inline void readRules(Rules &rules, View sheet) {
 	}
 }
 
-struct Element {
-	std::string tag;
-	Format format;
-	std::string link;
-};
-
 inline bool style(Element &e, Attributes &attrs, const Rules &rules, size_t &remainingCss) {
 	auto &f = e.format;
 	const auto &tag = e.tag;
@@ -441,13 +527,15 @@ inline bool style(Element &e, Attributes &attrs, const Rules &rules, size_t &rem
 	} else if (tag == "del" || tag == "s" || tag == "strike") {
 		f.mask |= Strike;
 		f.strike = true;
+	} else if (tag == "sub" || tag == "sup") {
+		f.mask |= Baseline;
+		f.baseline = tag == "sup" ? 1 : -1;
 	} else if (tag == "mark") {
 		f.mask |= Back;
 		f.back = 0x00ffff;
 	} else if (tag == "a") {
 		const auto &href = attrs["href"];
-		const auto scheme = lower(View(href).substr(0, 8));
-		if ((scheme == "https://" || scheme.substr(0, 7) == "http://") && validLinkTarget(href))
+		if (webTarget(href))
 			e.link = href;
 	} else if (tag == "font") {
 		family(f, attrs["face"]);
@@ -471,7 +559,7 @@ inline bool style(Element &e, Attributes &attrs, const Rules &rules, size_t &rem
 			if (it->second.size() > remainingCss)
 				return false;
 			remainingCss -= it->second.size();
-			declarations(f, it->second);
+			declarations(e, it->second);
 		}
 		return true;
 	};
@@ -483,12 +571,14 @@ inline bool style(Element &e, Attributes &attrs, const Rules &rules, size_t &rem
 		if (!apply(name) || !apply(tag + name))
 			return false;
 	}
-	declarations(f, attrs["style"]);
+	if (!attrs["align"].empty())
+		declarations(e, "text-align:" + attrs["align"]);
+	declarations(e, attrs["style"]);
 	return true;
 }
 
 // Read CF_HTML without creating a browser, loading referenced resources or running scripts.
-inline bool html(View data, std::wstring_view plain, State &state, std::string *extract = nullptr) {
+inline bool parseHTML(View data, Fragment &out) {
 	const auto start = data.find('<');
 	if (start == View::npos)
 		return false;
@@ -513,26 +603,51 @@ inline bool html(View data, std::wstring_view plain, State &state, std::string *
 		if (end == View::npos)
 			end = data.size();
 	}
-	if (begin >= end || end > data.size())
+	const auto selected = offset("StartSelection:");
+	const auto selectionEnd = offset("EndSelection:");
+	if (selected != View::npos || selectionEnd != View::npos) {
+		if (selected == View::npos || selectionEnd == View::npos || selected < begin || selectionEnd > end)
+			return false;
+		begin = selected;
+		end = selectionEnd;
+	}
+	if (begin < start || begin >= end || end > data.size())
 		return false;
-	Builder builder(plain);
+	Builder builder;
+	size_t nodes = 0;
+	bool hasParagraph = false, firstCell = true, pendingBreak = false;
+	int listId = 0;
+	auto newParagraph = [&](const Element &e) {
+		if ((hasParagraph || !builder.text.empty()) && !builder.append("\n",{}))
+			return false;
+		if (builder.text.empty())
+			out.firstComplete = e.complete;
+		out.lastComplete = false;
+		hasParagraph = true;
+		pendingBreak = false;
+		return !e.complete || builder.block(builder.position(),e.paragraph);
+	};
 	std::vector<Element> stack(1);
 	Rules rules;
 	// Bound repeated expansion of shared style rules in large spreadsheets.
 	size_t remainingCss = 4 * maxBytes;
 	const auto folded = lower(data);
 	for (size_t pos = start; pos < end;) {
+		if (++nodes > 4 * maxRuns)
+			return false;
 		if (data[pos] != '<') {
 			const auto next = std::min(end, data.find('<', pos));
 			const auto from = std::max(pos, begin);
-			if (next > from) {
-				const auto decoded = entities(data.substr(from, next-from));
-				if (extract) {
-					if (!trim(decoded).empty() || decoded.find_first_of("\r\n\t") == View::npos)
-						extract->append(decoded);
-				} else {
-					const auto text = wide(decoded);
-					if (text.empty() || !builder.append(text, stack.back().format, stack.back().link))
+			if (next > from && !stack.back().hidden) {
+				auto decoded = entities(data.substr(from, next-from));
+				const auto &element = stack.back();
+				if (!element.pre && trim(decoded).empty() &&
+					(decoded.find_first_of("\r\n\t") != View::npos || pendingBreak || builder.text.empty()))
+					decoded.clear();
+				if (!decoded.empty()) {
+					if (pendingBreak && !newParagraph(Element{}))
+						return false;
+					if (!builder.append(decoded, element.format, element.link))
 						return false;
 				}
 			}
@@ -569,28 +684,25 @@ inline bool html(View data, std::wstring_view plain, State &state, std::string *
 		if (closing)
 			tag.remove_prefix(1);
 		const auto name = lower(tag.substr(0, tag.find_first_of(" \t\r\n/")));
-		if (extract && open > begin) {
-			if (!closing && name == "br") {
-				*extract += '\n';
-			} else if (closing && (name == "td" || name == "th")) {
-				*extract += '\t';
-			} else if (closing && (name == "tr" || name == "div" || name == "p" || name == "li")) {
-				if (name == "tr" && !extract->empty() && extract->back() == '\t')
-					extract->pop_back();
-				if (!extract->empty() && extract->back() != '\n')
-					*extract += '\n';
-			}
-		}
+		const bool visible = open > begin && !stack.back().hidden;
+		const bool paragraph = name == "p" || name == "div" || name == "li" || name == "tr" ||
+			name == "pre" || (name.size() == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6');
 		if (closing) {
 			for (size_t n = stack.size()-1; n > 0; --n) {
 				if (stack[n].tag == name) {
+					if (visible && paragraph && !stack[n].hidden) {
+						pendingBreak = true;
+						out.lastComplete = stack[n].complete;
+					}
 					stack.resize(n);
 					break;
 				}
 			}
 			continue;
 		}
-		if (name == "style" || name == "script" || name == "title" || name == "xml") {
+		if (name == "object" || name == "embed" || name == "iframe" || name == "script")
+			return false;
+		if (name == "style" || name == "title" || name == "xml") {
 			const auto close = folded.find("</" + name, pos);
 			if (close == View::npos)
 				return false;
@@ -599,6 +711,8 @@ inline bool html(View data, std::wstring_view plain, State &state, std::string *
 			pos = close;
 			continue;
 		}
+		if (visible && name == "br" && !builder.append("\n",{}))
+			return false;
 		if (name == "br" || name == "hr" || name == "img" || name == "input" ||
 			name == "meta" || name == "link" || name == "col" || name == "wbr" ||
 			name == "base" || tag.back() == '/')
@@ -606,32 +720,56 @@ inline bool html(View data, std::wstring_view plain, State &state, std::string *
 		if (stack.size() >= 128 || name.size() > 128)
 			return false;
 		auto attrs = attributes(tag.substr(name.size()));
-		Element element{name, stack.back().format, stack.back().link};
+		Element element = stack.back();
+		element.tag = name;
+		element.complete = visible && (name == "li" || name == "p" || attrs["data-nq-block"] == "full");
+		element.pre = element.pre || name == "pre";
+		element.listKind = 0;
 		if (!style(element, attrs, rules, remainingCss))
 			return false;
+		if (name == "ol" || name == "ul") {
+			auto &p = element.paragraph;
+			if (p.listId) {
+				if (++p.level > 8)
+					return false;
+			} else {
+				p.listId = ++listId;
+				p.level = 0;
+			}
+			const auto &type = attrs["type"];
+			p.kind = element.listKind ? element.listKind : name == "ul" ? 1 : type == "a" ? 4 : type == "A" ? 5 :
+				type == "i" ? 6 : type == "I" ? 7 : type == "1" && attrs["data-nq-nested"] == "1" ? 3 : 2;
+			p.start = number(attrs["start"]);
+			element.firstItem = true;
+		}
+		if (name == "li" && element.paragraph.listId) {
+			element.paragraph.restart = stack.back().firstItem || !attrs["value"].empty();
+			stack.back().firstItem = false;
+			if (!attrs["value"].empty())
+				element.paragraph.start = number(attrs["value"]);
+		}
+		if (visible && !element.hidden) {
+			if (paragraph) {
+				if (name == "tr")
+					firstCell = true;
+				// A div often contains a p or a list with no intervening text.
+				if (!(builder.text.empty() && !stack.back().complete && stack.back().tag == "div") &&
+					!newParagraph(element))
+					return false;
+				if (builder.text.empty() && element.complete) {
+					out.firstComplete = true;
+					if (!builder.block(0,element.paragraph))
+						return false;
+				}
+			} else if (name == "td" || name == "th") {
+				if (!firstCell && !builder.append("\t",{}))
+					return false;
+				firstCell = false;
+			}
+		}
 		stack.push_back(std::move(element));
 	}
-	if (extract) {
-		if (!extract->empty() && extract->back() == '\n')
-			extract->pop_back();
-		return !extract->empty() && extract->find('\0') == std::string::npos &&
-			Scintilla::Internal::UTF8IsValid(*extract);
-	}
-	return builder.finish(state);
-}
-
-// A pasteboard without a plain-text flavor needs its own visible text first.
-// Reuse the same inert tokenizer for extraction and for matching attributes.
-inline bool htmlOnly(View source, std::string &text, State &state) {
-	std::string extracted;
-	if (!html(source, {}, state, &extracted))
-		return false;
-	State imported;
-	if (html(source, wide(extracted), imported) && !toUtf8Offsets(imported, extracted))
-		return false;
-	state = std::move(imported);
-	text = std::move(extracted);
-	return true;
+	return builder.finish(out);
 }
 
 } // namespace NoteQu::ClipboardImport

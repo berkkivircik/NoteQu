@@ -41,6 +41,8 @@
 #include "LineMarker.h"
 #include "Style.h"
 #include "ViewStyle.h"
+#include "CaseConvert.h"
+#include "NoteQuLayout.h"
 
 using namespace Scintilla;
 using namespace Scintilla::Internal;
@@ -384,8 +386,29 @@ void ViewStyle::CalculateMarginWidthAndMask() noexcept {
 	}
 }
 
+XYPOSITION ViewStyle::BaselineShift(unsigned index) const noexcept {
+    const int direction = RunFormat(index).baseline;
+    if (!direction) return 0;
+    const double rise = RenderStyle(index).capitalHeight * (direction > 0 ? 0.55 : 0.32);
+    return (direction > 0 ? -1 : 1) * std::max(1.0, std::round(rise));
+}
+
+XYPOSITION ViewStyle::DecorationThickness(unsigned index) const noexcept {
+    return std::max(1.0, std::round(RenderStyle(index).capitalHeight / 14.0));
+}
+
 void ViewStyle::Refresh(Surface &surface, int tabInChars) {
     richStyles.clear();
+    richCapStyles.clear();
+#if defined(_WIN32) || PLAT_MACOSX
+    highContrast = richHighContrast();
+#endif
+    const int zoom = zoomLevel * FontSizeMultiplier;
+    const double baseSize = std::max(FontSizeMultiplier, styles[StyleDefault].size);
+    pointScale = surface.LogPixelsY() / 7200.0 * std::max<double>(FontSizeMultiplier, baseSize + zoom) / baseSize;
+    const auto scaled = [zoom](int size, int percentage) {
+        return std::max(FontSizeMultiplier, (size + zoom) * percentage / 100) - zoom;
+    };
     for (size_t f=1; f<richFormats.size(); ++f) {
         const auto& format=richFormats[f];
         for (size_t b=0; b<256; ++b) {
@@ -396,13 +419,18 @@ void ViewStyle::Refresh(Surface &surface, int tabInChars) {
             if(format.mask & NoteQu::Strike) s.strike=format.strike;
             if(format.mask & NoteQu::Family) s.fontName=fontNames.Save(format.family.c_str());
             if(format.mask & NoteQu::Size) s.size=std::clamp(format.size,600,9600);
-            if(format.mask & NoteQu::Fore) s.fore=ColourRGBA::FromRGB(format.fore);
-            if(format.mask & NoteQu::Back) s.back=ColourRGBA::FromRGB(format.back);
-            if(format.mask & NoteQu::Highlight) {
-                const auto h=ColourRGBA::FromRGB(format.highlight);
-                s.back=ColourRGBA((s.back.GetRed()+h.GetRed()*2)/3,(s.back.GetGreen()+h.GetGreen()*2)/3,(s.back.GetBlue()+h.GetBlue()*2)/3);
+            if(!highContrast && (format.mask & NoteQu::Fore)) s.fore=ColourRGBA::FromRGB(format.fore);
+            if(!highContrast && (format.mask & NoteQu::Back)) s.back=ColourRGBA::FromRGB(format.back);
+            s.extraFontFlag = extraFontFlag;
+            if (format.baseline) s.size = scaled(s.size, 70);
+            if (format.smallCaps) {
+                // Prime Scintilla's case tables before any parallel measurement.
+                if (richCapStyles.empty()) ConverterFor(CaseConversion::upper);
+                Style cap = s;
+                cap.size = scaled(s.size, 80);
+                richCapStyles.emplace(richStyleBase + static_cast<unsigned>(richStyles.size()), cap);
             }
-            s.extraFontFlag=extraFontFlag; richStyles.push_back(s);
+            richStyles.push_back(s);
         }
     }
     fonts.clear();
@@ -422,6 +450,7 @@ void ViewStyle::Refresh(Surface &surface, int tabInChars) {
 	}
 
 	for (const Style& style : richStyles) CreateAndAddFont(style);
+    for (const auto &entry : richCapStyles) CreateAndAddFont(entry.second);
 	// Ask platform to allocate each unique font.
 	for (const std::pair<const FontSpecification, std::unique_ptr<FontRealised>> &font : fonts) {
 		font.second->Realise(surface, zoomLevel, technology, font.first, localeName.c_str());
@@ -434,6 +463,10 @@ void ViewStyle::Refresh(Surface &surface, int tabInChars) {
 	}
 
 	for (Style& style : richStyles) { const FontRealised* fr=Find(style);style.Copy(fr->font,fr->measurements); }
+    for (auto &entry : richCapStyles) {
+        const auto *fr = Find(entry.second);
+        entry.second.Copy(fr->font, fr->measurements);
+    }
 	indicatorsDynamic = std::any_of(indicators.cbegin(), indicators.cend(),
 		[](const Indicator &indicator) noexcept { return indicator.IsDynamic(); });
 

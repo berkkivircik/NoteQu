@@ -1458,7 +1458,12 @@ void CommandShortcut::setCategoryFromMenu(HMENU hMenu)
 {
 	NativeLangSpeaker* pNativeSpeaker = NppParameters::getInstance().getNativeLangSpeaker();
 
-	if (_id >= IDM_WINDOW_WINDOWS && _id <= IDM_WINDOW_SORT_FS_DSC)
+	if (_id == IDM_NOTEQU_PASTE_SETTINGS)
+		pNativeSpeaker->getMainMenuEntryName(_category, hMenu, "settings", L"Settings");
+	else if ((_id >= IDM_NOTEQU_RICH && _id <= IDM_NOTEQU_PASTE_OPTIONS) ||
+		(_id >= IDM_EDIT_NOTEQU_LINK && _id <= IDM_EDIT_NOTEQU_LINK_REMOVE))
+		pNativeSpeaker->getMainMenuEntryName(_category, hMenu, "edit", L"Edit");
+	else if (_id >= IDM_WINDOW_WINDOWS && _id <= IDM_WINDOW_SORT_FS_DSC)
 		pNativeSpeaker->getMainMenuEntryName(_category, hMenu, "Window", L"Window");
 	else if ( _id >= IDM_VIEW_GOTO_ANOTHER_VIEW && _id <= IDM_VIEW_GOTO_END)
 		pNativeSpeaker->getMainMenuEntryName(_category, hMenu, "view", L"View");

@@ -11,6 +11,7 @@
 
 #ifndef POSITIONCACHE_H
 #define POSITIONCACHE_H
+#include "NoteQuLayout.h"
 
 namespace Scintilla::Internal {
 
@@ -75,6 +76,8 @@ public:
 
 	std::unique_ptr<BidiData> bidiData;
 
+	std::unique_ptr<ParagraphLayout> paragraph;
+	XYPOSITION RowOrigin(int subLine) const noexcept;
 	// Wrapped line support
 	int widthLine = wrapWidthInfinite;
 	int lines = 1;

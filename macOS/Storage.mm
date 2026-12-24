@@ -9,6 +9,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <cerrno>
+#include <stdio.h>
+
+NSString *NXStorageLabel(NSString *english, NSString *turkish, NSString *spanish) {
+    NSString *language = [NSLocale.preferredLanguages.firstObject componentsSeparatedByString:@"-"].firstObject;
+    if ([language isEqual:@"tr"]) return turkish;
+    if ([language isEqual:@"es"]) return spanish;
+    return english;
+}
 
 NSError *NXError(NSString *message) {
     return [NSError errorWithDomain:@"NoteQu" code:1
@@ -28,7 +36,58 @@ NSData *NXDigest(NSData *data) {
     CC_SHA256_Final(digest, &context);
     return [NSData dataWithBytes:digest length:sizeof digest];
 }
+BOOL NXNativePath(NSString *path) {
+    return [path.pathExtension.lowercaseString isEqual:@"notequ"];
+}
+NSString *NXSaveName(NSString *title, BOOL native) {
+    if (!native || NXNativePath(title)) return title;
+    return [title.stringByDeletingPathExtension stringByAppendingPathExtension:@"notequ"];
+}
+void NXDocumentHash(std::uint8_t *out, const void *bytes, size_t size) {
+    CC_SHA256(bytes, static_cast<CC_LONG>(size), out);
+}
+BOOL NXDecodeDocument(NSData *bytes, NoteQu::RichDocument &note, NSError **error) {
+    if (bytes.length >= NoteQu::documentOverhead && bytes.length <= NoteQu::maxDocumentBytes) {
+        try {
+            auto result = NoteQu::decodeDocument({static_cast<const char *>(bytes.bytes), bytes.length}, NXDocumentHash);
+            if (result) {
+                note = std::move(result.value);
+                return YES;
+            }
+        } catch (const std::bad_alloc &) {
+            if (error) *error = NXError(@"Not enough memory to open this NoteQu document.");
+            return NO;
+        }
+    }
+    if (error) *error = NXError(NXStorageLabel(
+        @"This NoteQu document is damaged, too large, or uses an unsupported format. The file was preserved.",
+        @"Bu NoteQu belgesi hasarlı, çok büyük veya desteklenmeyen bir biçimde. Dosya korundu.",
+        @"Este documento de NoteQu está dañado, es demasiado grande o usa un formato no compatible. Se conservó el archivo."));
+    return NO;
+}
+NSData *NXEncodeDocument(NSData *text, NoteQu::State state, NoteQu::Version version, NSError **error) {
+    try {
+        if (text.length <= NoteQu::maxDocumentText) {
+            std::string body;
+            if (text.length) body.assign(static_cast<const char *>(text.bytes), text.length);
+            auto encoded = NoteQu::encodeDocument({std::move(body), std::move(state), version}, NXDocumentHash);
+            if (encoded) return [NSData dataWithBytes:encoded.value.data() length:encoded.value.size()];
+        }
+    } catch (const std::bad_alloc &) {
+        if (error) *error = NXError(@"Not enough memory to save this NoteQu document.");
+        return nil;
+    }
+    if (error) *error = NXError(NXStorageLabel(
+        @"The document contains invalid text or formatting, or exceeds the NoteQu size limits. Your edits are still open.",
+        @"Belge geçersiz metin veya biçimlendirme içeriyor ya da NoteQu boyut sınırlarını aşıyor. Düzenlemeleriniz açık kaldı.",
+        @"El documento contiene texto o formato no válido, o supera los límites de tamaño de NoteQu. Sus cambios siguen abiertos."));
+    return nil;
+}
 BOOL NXWrite(NSData *data, NSString *path, NSError **error) {
+    return NXWriteChecked(data, path, nil, error);
+}
+BOOL NXWriteChecked(NSData *data, NSString *path, NSData *expectedHash, NSError **error) {
+    if (!data) { if (error) *error = NXError(@"No data to save."); return NO; }
     NSString *temp = [path stringByAppendingFormat:@".tmp-%@", NSUUID.UUID.UUIDString];
     int fd = open(temp.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) {
@@ -36,7 +95,16 @@ BOOL NXWrite(NSData *data, NSString *path, NSError **error) {
         return NO;
     }
     struct stat original{};
-    if(lstat(path.fileSystemRepresentation,&original)==0 && S_ISREG(original.st_mode) && fchmod(fd,original.st_mode&0777)!=0){int failure=errno;close(fd);unlink(temp.fileSystemRepresentation);if(error)*error=[NSError errorWithDomain:NSPOSIXErrorDomain code:failure userInfo:nil];return NO;}
+    const bool existing = lstat(path.fileSystemRepresentation, &original) == 0;
+    if (existing && (!S_ISREG(original.st_mode) ||
+        (expectedHash.length && access(path.fileSystemRepresentation, W_OK) != 0) ||
+        fchmod(fd, original.st_mode & 0777) != 0)) {
+        const int failure = S_ISREG(original.st_mode) ? errno : EINVAL;
+        close(fd);
+        unlink(temp.fileSystemRepresentation);
+        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:failure userInfo:nil];
+        return NO;
+    }
     auto bytes = static_cast<const char *>(data.bytes);
     NSUInteger offset = 0;
     while (offset < data.length) {
@@ -47,8 +115,27 @@ BOOL NXWrite(NSData *data, NSString *path, NSError **error) {
     }
     bool ok = offset == data.length && fsync(fd) == 0;
     int savedError = errno;
-    close(fd);
-    if (ok) { ok = rename(temp.fileSystemRepresentation, path.fileSystemRepresentation) == 0; savedError = errno; }
+    if (close(fd) && ok) { ok = false; savedError = errno; }
+    if (ok && expectedHash.length) {
+        NSData *current = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:error];
+        struct stat destination{};
+        if (!existing || !current || ![NXDigest(current) isEqual:expectedHash] ||
+            lstat(path.fileSystemRepresentation, &destination) != 0 ||
+            destination.st_dev != original.st_dev || destination.st_ino != original.st_ino) {
+            unlink(temp.fileSystemRepresentation);
+            if (error) *error = NXError(NXStorageLabel(
+                @"The destination changed during the save. Your edits are still open.",
+                @"Kayıt sırasında hedef dosya değişti. Düzenlemeleriniz açık kaldı.",
+                @"El archivo de destino cambió durante el guardado. Sus cambios siguen abiertos."));
+            return NO;
+        }
+    }
+    if (ok) {
+        // RENAME_EXCL atomically rejects a new file created while we wrote the temporary file.
+        ok = renamex_np(temp.fileSystemRepresentation, path.fileSystemRepresentation,
+                        expectedHash && !expectedHash.length ? RENAME_EXCL : 0) == 0;
+        savedError = errno;
+    }
     if (!ok) {
         unlink(temp.fileSystemRepresentation);
         if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:savedError ?: EIO userInfo:nil];
@@ -62,17 +149,9 @@ BOOL NXOwnedCompanion(NSData *bytes) {
     return bytes.length >= 8 && (!memcmp(bytes.bytes, "NOTEXSC1", 8) || !memcmp(bytes.bytes, "NPPSIDE1", 8));
 }
 NSData *NXCompanion(NSData *text, const NoteQu::State &state) {
-    NoteQu::State compact;
-    compact.links = state.links;
-    for (auto run : state.runs) {
-        const auto &format = state.formats.at(run.style);
-        auto found = std::find(compact.formats.begin(), compact.formats.end(), format);
-        if (found == compact.formats.end()) {
-            run.style = static_cast<unsigned>(compact.formats.size());
-            compact.formats.push_back(format);
-        } else run.style = static_cast<unsigned>(found - compact.formats.begin());
-        compact.runs.push_back(run);
-    }
+    // Session-only record. Legacy files on disk are never rewritten.
+    auto compact = state;
+    if (!NoteQu::compactStyles(compact)) return NSData.data;
     NSMutableData *data = [NSMutableData dataWithBytes:"NOTEXSC1" length:8];
     [data appendData:NXDigest(text)];
     auto encoded = NoteQu::encode(compact);
@@ -80,9 +159,23 @@ NSData *NXCompanion(NSData *text, const NoteQu::State &state) {
     return data;
 }
 BOOL NXReadCompanion(NSData *bytes, NSData *text, NoteQu::State &state) {
-    if (bytes.length < 64 || bytes.length > 64 * 1024 * 1024 || !NXOwnedCompanion(bytes)) return NO;
+    if (bytes.length < 64 || bytes.length > NoteQu::maxDocumentMetadata + 40 || !NXOwnedCompanion(bytes)) return NO;
     if (memcmp(static_cast<const char *>(bytes.bytes) + 8, NXDigest(text).bytes, 32)) return NO;
-    return NoteQu::decode(std::string(static_cast<const char *>(bytes.bytes) + 40, bytes.length - 40), state, text.length);
+    NoteQu::State candidate;
+    const auto body = std::string_view(text.length ? static_cast<const char *>(text.bytes) : "", text.length);
+    if (!NoteQu::decode(std::string(static_cast<const char *>(bytes.bytes) + 40, bytes.length - 40), candidate, text.length) ||
+        !NoteQu::validDocumentText(body, candidate)) return NO;
+    state = std::move(candidate);
+    return YES;
+}
+BOOL NXReadLegacyFormatting(NSString *path, NSData *text, NoteQu::State &state) {
+    auto old = NoteQu::previousSidecarExtension();
+    std::string extension(old.begin(), old.end());
+    NSString *sidecar = [path stringByAppendingString:@".notex"];
+    if (![NSFileManager.defaultManager fileExistsAtPath:sidecar])
+        sidecar = [path stringByAppendingString:@(extension.c_str())];
+    NSData *data = [NSData dataWithContentsOfFile:sidecar options:NSDataReadingMappedIfSafe error:nil];
+    return data && NXReadCompanion(data, text, state);
 }
 NSDictionary *NXDecodeSession(NSData *data) {
     if (!data) return nil;

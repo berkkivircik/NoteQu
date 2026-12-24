@@ -108,6 +108,15 @@ namespace // anonymous
 			   a.nFileIndexLow == b.nFileIndexLow && a.nFileIndexHigh == b.nFileIndexHigh;
 	}
 
+	// A restored session can refer to a stale backup path. Never delete a
+	// source, an ordinary native document, or any matching legacy companion.
+	bool deleteRecoveryFile(const wchar_t *source, const wchar_t *path)
+	{
+		if (sameDocumentFile(source, path) || NoteQu::isLegacyCompanion(path) ||
+			(NoteQu::isDocumentPath(path) && !NoteQu::isDocumentSnapshot(path))) return false;
+		return DeleteFileW(path) != 0;
+	}
+
 	// local helper to get the current system time in milliseconds since Unix epoch (January 1, 1970)
 	ULONGLONG GetUnixSysTimeInMilliseconds()
 	{
@@ -1035,7 +1044,7 @@ BufferID FileManager::loadFile(const wchar_t* filename, Document doc, int encodi
 
 	const wchar_t *inputPath = isSnapshotMode ? backupFileName : fullpath;
 	bool loadRes = NoteQu::isDocumentPath(inputPath) || (isSnapshotMode && NoteQu::isDocumentSnapshot(inputPath))
-		? loadNoteQuDocument(doc, inputPath, loadedFileFormat)
+		? loadNoteQuDocument(doc, inputPath, loadedFileFormat, isSnapshotMode)
 		: loadFileData(doc, fileSize, inputPath, data, &UnicodeConvertor, loadedFileFormat);
 
 	delete[] data;
@@ -1045,6 +1054,19 @@ BufferID FileManager::loadFile(const wchar_t* filename, Document doc, int encodi
 		Buffer* newBuf = new Buffer(this, _nextBufferID, doc, DOC_REGULAR, fullpath, isLargeFile);
 		BufferID id = newBuf;
 		newBuf->_id = id;
+		newBuf->_noteQuOrigin = loadedFileFormat._origin;
+		if (isSnapshotMode && NoteQu::isDocumentPath(fullpath) &&
+			newBuf->_noteQuOrigin.version == NoteQu::Version::V1 && newBuf->_noteQuOrigin.digest == NoteQu::DocumentDigest{})
+		{
+			// V1 snapshots predate embedded origin hashes. Trust only a matching
+			// timestamp and a still-valid V1 source. Otherwise require Save As.
+			WIN32_FILE_ATTRIBUTE_DATA source{};
+			NoteQu::DocumentContent original;
+			if (GetFileAttributesExW(fullpath, GetFileExInfoStandard, &source) &&
+				!CompareFileTime(&source.ftLastWriteTime, &fileNameTimestamp) &&
+				NoteQu::readDocument(fullpath, original) && original.origin.version == NoteQu::Version::V1)
+				newBuf->_noteQuOrigin = original.origin;
+		}
 
 		if (backupFileName != NULL)
 		{
@@ -1131,7 +1153,12 @@ bool FileManager::reloadBuffer(BufferID id)
 		if (replacement)
 		{
 			res = loadNoteQuDocument(replacement, buf->getFullPathName(), loadedFileFormat);
-			if (res) replaceNoteQuDocument(buf, replacement);
+			if (res)
+			{
+				replaceNoteQuDocument(buf, replacement);
+				buf->_noteQuOrigin = loadedFileFormat._origin;
+				buf->_noteQuApproval = {};
+			}
 			else _pscratchTilla->execute(SCI_RELEASEDOCUMENT, 0, replacement);
 		}
 	}
@@ -1229,7 +1256,9 @@ bool FileManager::moveFile(BufferID id, const wchar_t* newFileName)
 
 	Buffer* buf = getBufferByID(id);
 	const wchar_t* fileNamePath = buf->getFullPathName();
-	if (NoteQu::isDocumentPath(fileNamePath) != NoteQu::isDocumentPath(newFileName)) return false;
+	const bool native = NoteQu::isDocumentPath(fileNamePath);
+	if (native != NoteQu::isDocumentPath(newFileName) || (!native && hasNoteQuFormatting(id)) ||
+		NoteQu::isLegacyCompanion(newFileName)) return false;
 	if (!::MoveFileExW(fileNamePath, newFileName, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
 	{
 		if (::GetLastError() != ERROR_ACCESS_DENIED)
@@ -1248,6 +1277,7 @@ bool FileManager::moveFile(BufferID id, const wchar_t* newFileName)
 			return false;
 	}
 
+	buf->_noteQuApproval = {};
 	buf->setFileName(newFileName);
 	return true;
 }
@@ -1298,6 +1328,23 @@ For untitled document (new 4)
 
 std::mutex backup_mutex;
 
+bool FileManager::hasCurrentSnapshot(BufferID id) const
+{
+	if (!id || id->isModified()) return false;
+	const auto path = id->getBackupFileName();
+	if (path.empty() || !doesFileExist(path.c_str()) || sameDocumentFile(id->getFullPathName(), path.c_str())) return false;
+	if (!NoteQu::isDocumentPath(id->getFullPathName()) && !NoteQu::isDocumentPath(path.c_str()) &&
+		!NoteQu::isDocumentSnapshot(path.c_str()))
+		return !hasNoteQuFormatting(id); // unchanged plain recovery uses the existing text path
+	NoteQu::DocumentContent live;
+	const Document current = _pscratchTilla->execute(SCI_GETDOCPOINTER);
+	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, id->_doc);
+	const UINT codePage = id->getUnicodeMode() == uni8Bit ? GetACP() : CP_UTF8;
+	const bool captured = NoteQu::captureDocument(_pscratchTilla->getHSelf(), codePage, live, true);
+	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, current);
+	return captured && NoteQu::currentSnapshot(path.c_str(), live);
+}
+
 bool FileManager::backupCurrentBuffer()
 {
 	Buffer* buffer = _pNotepadPlus->getCurrentBuffer();
@@ -1322,6 +1369,10 @@ bool FileManager::backupCurrentBuffer()
 			int encoding = buffer->getEncoding();
 
 			wstring backupFilePath = buffer->getBackupFileName();
+			if (!backupFilePath.empty() && (sameDocumentFile(buffer->getFullPathName(), backupFilePath.c_str()) ||
+				NoteQu::isLegacyCompanion(backupFilePath.c_str()) ||
+				(NoteQu::isDocumentPath(backupFilePath.c_str()) && doesFileExist(backupFilePath.c_str()) &&
+				 !NoteQu::isDocumentSnapshot(backupFilePath.c_str())))) return false;
 			if (backupFilePath.empty())
 			{
 				// Create file
@@ -1350,7 +1401,7 @@ bool FileManager::backupCurrentBuffer()
 			}
 			const HWND editor = _pNotepadPlus->_pEditView->getHSelf();
 			const bool richSnapshot = NoteQu::isDocumentPath(buffer->getFullPathName()) ||
-				NoteQu::isDocumentPath(backupFilePath.c_str()) || SendMessage(editor, NoteQu::HasLinks, 0, 0) ||
+				NoteQu::isDocumentPath(backupFilePath.c_str()) || SendMessage(editor, NoteQu::HasFormatting, 0, 0) ||
 				(!buffer->getBackupFileName().empty() && NoteQu::isDocumentSnapshot(backupFilePath.c_str()));
 			if (richSnapshot)
 			{
@@ -1362,7 +1413,8 @@ bool FileManager::backupCurrentBuffer()
 									  std::to_wstring(++serial) + L".notequ";
 				}
 				const UINT codePage = buffer->getUnicodeMode() == uni8Bit ? GetACP() : CP_UTF8;
-				if (!NoteQu::saveDocument(editor, backupFilePath.c_str(), codePage, true)) return false;
+				if (!NoteQu::saveDocument(editor, backupFilePath.c_str(), codePage, true, buffer->_noteQuOrigin,
+					oldPath.empty() ? NoteQu::DocumentWrite::CreateNew : NoteQu::DocumentWrite::Replace)) return false;
 				buffer->setBackupFileName(backupFilePath);
 				buffer->setTabCreatedTimeStringFromBakFile();
 				buffer->setModifiedStatus(false);
@@ -1431,7 +1483,6 @@ bool FileManager::backupCurrentBuffer()
 							::MoveFileEx(fullpathTemp.c_str(), fullpath, MOVEFILE_REPLACE_EXISTING);
 					}
 
-					if (!NoteQu::saveSidecar(_pNotepadPlus->_pEditView->getHSelf(), fullpath)) return false;
 					buffer->setTabCreatedTimeStringFromBakFile();
 
 					buffer->setModifiedStatus(false);
@@ -1453,7 +1504,7 @@ bool FileManager::backupCurrentBuffer()
 			// delete backup file
 			wstring file2Delete = buffer->getBackupFileName();
 			buffer->setBackupFileName(wstring());
-			result = (::DeleteFile(file2Delete.c_str()) != 0);
+			result = deleteRecoveryFile(buffer->getFullPathName(), file2Delete.c_str());
 
 			// Session changes, save it
 			hasModifForSession = true;
@@ -1477,7 +1528,7 @@ bool FileManager::deleteBufferBackup(BufferID id)
 	{
 		// delete backup file
 		buffer->setBackupFileName(wstring());
-		result = (::DeleteFile(backupFilePath.c_str()) != 0);
+		result = deleteRecoveryFile(buffer->getFullPathName(), backupFilePath.c_str());
 	}
 
 	return result;
@@ -1536,8 +1587,11 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 	}
 
 	const bool nativeTarget = NoteQu::isDocumentPath(fullpath);
-	const bool richSource = NoteQu::isDocumentPath(currentBufFilePath) || hasNoteQuLinks(id);
-	if (!nativeTarget && richSource && (!isCopy || sameDocumentFile(currentBufFilePath, fullpath)))
+	const bool richSource = NoteQu::isDocumentPath(currentBufFilePath) || hasNoteQuFormatting(id);
+	const bool samePath = !buffer->isUntitled() && sameDocumentFile(currentBufFilePath, fullpath);
+	if ((!nativeTarget && NoteQu::isLegacyCompanion(fullpath)) ||
+		(isCopy && samePath) || (!nativeTarget && richSource && !isCopy) ||
+		(nativeTarget && samePath && !NoteQu::isDocumentPath(currentBufFilePath)))
 	{
 		SetLastError(ERROR_INVALID_NAME);
 		return SavingStatus::SaveWritingFailed;
@@ -1603,20 +1657,20 @@ SavingStatus FileManager::saveBuffer(BufferID id, const wchar_t* filename, bool 
 	{
 		// delete backup file
 		buffer->setBackupFileName(wstring());
-		::DeleteFile(backupFilePath.c_str());
+		deleteRecoveryFile(buffer->getFullPathName(), backupFilePath.c_str());
 	}
 
 	return SavingStatus::SaveOK;
 }
 
-bool FileManager::hasNoteQuLinks(BufferID id) const
+bool FileManager::hasNoteQuFormatting(BufferID id) const
 {
 	if (!id) return false;
 	const Document current = _pscratchTilla->execute(SCI_GETDOCPOINTER);
 	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, id->_doc);
-	bool hasLinks = _pscratchTilla->execute(NoteQu::HasLinks) != 0;
+	const bool formatted = _pscratchTilla->execute(NoteQu::HasFormatting) != 0;
 	_pscratchTilla->execute(SCI_SETDOCPOINTER, 0, current);
-	return hasLinks;
+	return formatted;
 }
 
 SavingStatus FileManager::savePlainBuffer(Buffer *buffer, const wchar_t *fullpath)
@@ -1726,12 +1780,6 @@ SavingStatus FileManager::savePlainBuffer(Buffer *buffer, const wchar_t *fullpat
 			::SetLastError(dwNppUacOpError); // set that as our current thread one for reporting later
 			return SavingStatus::SaveWritingFailed;
 		}
-	}
-
-	if (!NoteQu::saveSidecar(_pscratchTilla->getHSelf(), fullpath))
-	{
-		buffer->setDirty(true);
-		return SavingStatus::SaveWritingFailed;
 	}
 
 	return SavingStatus::SaveOK;
@@ -1992,10 +2040,10 @@ LangType FileManager::detectLanguageFromTextBeginning(const unsigned char *data,
 	return L_TEXT;
 }
 
-bool FileManager::loadNoteQuDocument(Document doc, const wchar_t *filename, LoadedFileFormat &format)
+bool FileManager::loadNoteQuDocument(Document doc, const wchar_t *filename, LoadedFileFormat &format, bool snapshot)
 {
 	NoteQu::DocumentContent content;
-	if (!NoteQu::readDocument(filename, content))
+	if (!NoteQu::readDocument(filename, content, snapshot))
 	{
 		NppParameters::getInstance().getNativeLangSpeaker()->messageBox("NoteQuDocumentInvalid",
 			_pNotepadPlus->_pEditView->getHSelf(),
@@ -2004,6 +2052,7 @@ bool FileManager::loadNoteQuDocument(Document doc, const wchar_t *filename, Load
 		return false;
 	}
 
+	format._origin = content.origin;
 	format._encoding = SC_CP_UTF8;
 	format._eolFormat = getEOLFormatForm(content.text.data(), content.text.size(),
 		NppParameters::getInstance().getNppGUI().getNewDocDefaultSettings()._format);
@@ -2059,11 +2108,39 @@ void FileManager::replaceNoteQuDocument(Buffer *buffer, Document replacement)
 
 bool FileManager::saveNoteQuBuffer(Buffer *buffer, const wchar_t *path, bool isCopy, UINT codePage)
 {
+	const auto stamp = NoteQu::targetStamp(path);
 	NoteQu::DocumentContent content;
 	if (!NoteQu::captureDocument(_pscratchTilla->getHSelf(), codePage, content, true)) return false;
+	const bool same = !buffer->isUntitled() && sameDocumentFile(buffer->getFullPathName(), path);
+	const bool existing = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+	NoteQu::DocumentContent disk;
+	if (existing != (stamp != NoteQu::TargetStamp{}) || (same && !existing) || (existing && !NoteQu::readDocument(path, disk)) ||
+		(same && disk.origin != buffer->_noteQuOrigin))
+	{
+		buffer->_noteQuApproval = {};
+		SetLastError(ERROR_REVISION_MISMATCH);
+		return false;
+	}
+	// Release the comparison payload before encoding the edited document.
+	std::string{}.swap(disk.text);
+	disk.metadata = {};
+	const auto kind = same ? (disk.origin.version == NoteQu::Version::V1 ? NoteQu::PathKind::NativeV1 : NoteQu::PathKind::NativeV2)
+		: buffer->isUntitled() ? NoteQu::PathKind::Untitled : NoteQu::PathKind::Plain;
+	const auto operation = same ? NoteQu::SaveOperation::Save : isCopy ? NoteQu::SaveOperation::Copy : NoteQu::SaveOperation::SaveAs;
+	const auto decision = NoteQu::decideSave({kind, operation, NoteQu::hasUserFormatting(content.metadata.state), true,
+		NoteQu::fitsV1(content.metadata.state)});
+	const auto version = decision == NoteQu::SaveDecision::KeepV1 ? NoteQu::Version::V1 : NoteQu::Version::V2;
+	auto *speaker = NppParameters::getInstance().getNativeLangSpeaker();
 	Document replacement = 0;
 	if (!isCopy && buffer->getUnicodeMode() == uni8Bit)
 	{
+		if (speaker->messageBox("NoteQuAnsiConversion", _pNotepadPlus->_pEditView->getHSelf(),
+			L"Saving this ANSI file as a NoteQu document clears its undo history. Continue?",
+			L"Convert to UTF-8", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+		{
+			SetLastError(ERROR_CANCELLED);
+			return false;
+		}
 		replacement = _pscratchTilla->execute(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_TEXT_LARGE);
 		if (!replacement) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
 		if (!fillNoteQuDocument(replacement, content))
@@ -2073,13 +2150,45 @@ bool FileManager::saveNoteQuBuffer(Buffer *buffer, const wchar_t *path, bool isC
 			return false;
 		}
 	}
-	if (!NoteQu::writeDocument(path, content))
+	std::string bytes;
+	if (!NoteQu::prepareDocument(std::move(content), version, false, bytes))
 	{
 		const DWORD error = GetLastError();
 		if (replacement) _pscratchTilla->execute(SCI_RELEASEDOCUMENT, 0, replacement);
 		SetLastError(error);
 		return false;
 	}
+	NoteQu::DocumentOrigin saved{version};
+	std::memcpy(saved.digest.data(), bytes.data() + bytes.size() - saved.digest.size(), saved.digest.size());
+	const auto approval = NoteQu::approvalFor(stamp, saved.digest);
+	if (decision == NoteQu::SaveDecision::ConfirmUpgrade && buffer->_noteQuApproval != approval)
+	{
+		buffer->_noteQuApproval = {};
+		if (speaker->messageBox("NoteQuUpgrade", _pNotepadPlus->_pEditView->getHSelf(),
+			L"Saving these features will update “$STR_REPLACE$”. Older versions of NoteQu may no longer open it. Update and save?",
+			L"Update NoteQu Document", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2, 0, buffer->getFileName()) != IDYES)
+		{
+			if (replacement) _pscratchTilla->execute(SCI_RELEASEDOCUMENT, 0, replacement);
+			SetLastError(ERROR_CANCELLED);
+			return false;
+		}
+		buffer->_noteQuApproval = approval;
+	}
+	const auto mode = existing ? NoteQu::DocumentWrite::Replace : NoteQu::DocumentWrite::CreateNew;
+	if (!NoteQu::writeDocumentFile(path, bytes, mode, existing ? &disk.origin : nullptr, &stamp))
+	{
+		const DWORD error = GetLastError();
+		if (error == ERROR_REVISION_MISMATCH) buffer->_noteQuApproval = {};
+		if (replacement) _pscratchTilla->execute(SCI_RELEASEDOCUMENT, 0, replacement);
+		SetLastError(error);
+		return false;
+	}
+	if (!isCopy)
+	{
+		buffer->_noteQuOrigin = saved;
+		buffer->_noteQuApproval = {};
+	}
+
 	if (replacement)
 	{
 		replaceNoteQuDocument(buffer, replacement);
@@ -2160,6 +2269,23 @@ bool FileManager::loadFileData(Document doc, int64_t fileSize, const wchar_t * f
 
 	if (!fp)
 		return false;
+
+	// A renamed or future native container must never be opened as editable
+	// plain text. Check the framing before clearing the current document.
+	if (fileSize >= 16)
+	{
+		const auto count = fread(data, 1, 16, fp);
+		if (count != 16 || fseek(fp, 0, SEEK_SET) != 0 ||
+			(!memcmp(data, "NOTEQUD", 7) && memchr(data + 8, 0, 8)) ||
+			!memcmp(data, NoteQu::snapshotV1.data(), 8) || !memcmp(data, NoteQu::snapshotV2.data(), 8))
+		{
+			fclose(fp);
+			pNativeSpeaker->messageBox("NoteQuDocumentInvalid", _pNotepadPlus->_pEditView->getHSelf(),
+				L"This NoteQu document could not be read. It may be damaged or use an unsupported format.",
+				L"Open NoteQu document", MB_OK | MB_ICONWARNING);
+			return false;
+		}
+	}
 
 	//Setup scratchtilla for new filedata
 	_pscratchTilla->execute(SCI_SETSTATUS, SC_STATUS_OK); // reset error status

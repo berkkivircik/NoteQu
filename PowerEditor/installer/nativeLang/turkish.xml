@@ -1507,7 +1507,14 @@ Yine de yüklensin mi?"/>
 		</Dialog>
 		<MessageBox>
 			<NoteQuDocumentInvalid title="NoteQu belgesini aç" message="NoteQu belgesi okunamadı. Dosya hasarlı olabilir veya desteklenmeyen bir biçim kullanıyor olabilir."/>
-			<NoteQuExportPlain title="Düz Metin Olarak Dışa Aktar" message="Gömülü bağlantılar olmadan düz metin kopyası kaydedilsin mi? Bağlantılı belge açık kalacak."/>
+			<NoteQuExportPlain title="Düz Metin Olarak Dışa Aktar" message="Biçimlendirme ve gömülü bağlantılar olmadan düz metin kopyası kaydedilsin mi? Asıl belge açık kalacak."/>
+			<NoteQuUpgrade title="NoteQu Belgesini Güncelle" message="Bu özellikleri kaydetmek için “$STR_REPLACE$” güncellenecek. Eski NoteQu sürümleri belgeyi açamayabilir. Güncellenip kaydedilsin mi?"/>
+			<NoteQuRenameRich title="Dosya yeniden adlandırılamıyor" message="Biçimlendirmeyi ve bağlantıları korumak için Farklı Kaydet’i kullanarak dosyayı .notequ belgesi olarak kaydedin."/>
+			<NoteQuRenameCompanion title="Dosya yeniden adlandırılamıyor" message="Bu dosya başka bir belgenin biçimlendirmesini saklıyor. Farklı bir ad seçin."/>
+			<NoteQuChanged title="Kaydedilemedi" message="Dosya NoteQu dışında değiştirildi. Dosyanın üzerine yazmadan düzenlemelerinizi korumak için Farklı Kaydet’i kullanın."/>
+			<NoteQuAnsiConversion title="UTF-8’e Dönüştür" message="Bu ANSI dosyasını NoteQu belgesi olarak kaydetmek geri alma geçmişini temizler. Devam edilsin mi?"/>
+			<NoteQuRecoveryFailed title="Kaydet" message="“$STR_REPLACE$” belgesindeki son değişiklikler yedeklenemedi. Belge şimdi kaydedilsin mi? Hayır’ı seçerseniz bu değişiklikler kaybolur."/>
+			<NoteQuSaveInvalid title="Kaydedilemedi" message="Metin veya biçimlendirme geçersiz ya da belge NoteQu boyut sınırlarını aşıyor. Değişiklikleriniz hâlâ açık."/>
 			<!-- $INT_REPLACE$ ve $STR_REPLACE$ birer yer tutucudur, bu yer tutucuları çevirmeyin. -->
 			<ContextMenuXmlEditWarning title="contextMenu.xml Dosyasını Düzenle" message="contextMenu.xml dosyasını düzenleyerek Notepad++ sağ tık bağlam menüsü değiştirilebilir.
 Değişikliklerin etkin olması için Notepad++ yeniden başlatılmalıdır."/>

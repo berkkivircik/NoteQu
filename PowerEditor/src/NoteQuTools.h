@@ -21,10 +21,13 @@
 #include <vector>
 #include <windows.h>
 
+#include <windowsx.h>
+#include "NoteQuRichTools.h"
+
 // A native toolbar: commands always target the active Scintilla document.
 class NoteQuTools {
   HWND window = nullptr, owner = nullptr, tooltip = nullptr;
-  HWND customizeButton = nullptr;
+  HWND customizeButton = nullptr, richButton = nullptr;
   ScintillaEditView **view = nullptr;
   const NativeLangSpeaker *language = nullptr;
   HFONT font = nullptr;
@@ -40,7 +43,7 @@ class NoteQuTools {
   int panelHeight = 40, scale = 96, hovered = 0, listState = 0;
   bool mixedList = false;
   using enum NoteQuToolbar::Item;
-  static constexpr int Customize = Find + 1;
+  static constexpr int Customize = Find + 1, Advanced = Find + 2;
   int px(int n) const { return MulDiv(n, scale, 96); }
   HWND editor() const { return view && *view ? (*view)->getHSelf() : nullptr; }
   LRESULT sci(UINT m, WPARAM w = 0, LPARAM l = 0) const {
@@ -101,6 +104,15 @@ class NoteQuTools {
   static LRESULT CALLBACK buttonProc(HWND h, UINT m, WPARAM w, LPARAM l,
                                      UINT_PTR, DWORD_PTR data) {
     auto self = reinterpret_cast<NoteQuTools *>(data);
+    const int id = GetDlgCtrlID(h);
+    if (id >= Fore && id <= Highlight) {
+      RECT bounds{}; GetClientRect(h, &bounds);
+      if ((m == WM_LBUTTONDOWN && GET_X_LPARAM(l) >= bounds.right - self->px(10)) ||
+          m == WM_CONTEXTMENU || (m == WM_KEYDOWN && w == VK_DOWN)) {
+        self->rich.popup(h, id-Fore);
+        return 0;
+      }
+    }
     // Owner-drawn buttons paint their complete background in draw(). Do not
     // expose the standard button's white erase between notification bursts.
     if (m == WM_ERASEBKGND)
@@ -162,6 +174,10 @@ class NoteQuTools {
       SetBkColor(reinterpret_cast<HDC>(w), RGB(28, 33, 38));
       return reinterpret_cast<LRESULT>(self->background);
     case WM_COMMAND:
+      if (LOWORD(w) == Advanced && HIWORD(w) == BN_CLICKED) {
+        self->rich.popup(self->richButton);
+        return 0;
+      }
       if (LOWORD(w) == Customize && HIWORD(w) == BN_CLICKED) {
         self->customize();
         return 0;
@@ -354,6 +370,11 @@ class NoteQuTools {
       FillRect(dc, &mark, b);
       DeleteObject(b);
     }
+    if (id >= Fore && id <= Highlight) {
+      RECT arrow=d.rcItem;
+      arrow.left=arrow.right-px(11);
+      DrawTextW(dc,L"\x25BE",1,&arrow,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+    }
     if (d.itemState & ODS_FOCUS) {
       RECT focus = d.rcItem;
       InflateRect(&focus, -px(2), -px(2));
@@ -377,58 +398,7 @@ class NoteQuTools {
     sci(SCI_ENDUNDOACTION);
   }
   void list(bool numbered) {
-    if (sci(SCI_GETREADONLY))
-      return;
-    auto start = sci(SCI_GETSELECTIONSTART), end = sci(SCI_GETSELECTIONEND);
-    auto first = sci(SCI_LINEFROMPOSITION, start),
-         last = sci(SCI_LINEFROMPOSITION, end);
-    if (last > first && end == sci(SCI_POSITIONFROMLINE, last))
-      --last;
-    struct Line {
-      LRESULT pos;
-      std::string prefix;
-      bool same;
-    };
-    std::vector<Line> lines;
-    bool remove = true;
-    const std::string bullet =
-        sci(SCI_GETCODEPAGE) == SC_CP_UTF8 ? "\xE2\x80\xA2 " : "* ";
-    for (auto line = first; line <= last; ++line) {
-      auto pos = sci(SCI_POSITIONFROMLINE, line);
-      auto len = sci(SCI_LINELENGTH, line);
-      std::string text(static_cast<size_t>(len) + 1, 0);
-      sci(SCI_GETLINE, line, reinterpret_cast<LPARAM>(text.data()));
-      size_t indent = text.find_first_not_of(" \t");
-      if (indent == std::string::npos)
-        indent = 0;
-      size_t n = indent;
-      while (n < text.size() && text[n] >= '0' && text[n] <= '9')
-        ++n;
-      bool num = n > indent && n + 1 < text.size() && text[n] == '.' &&
-                 text[n + 1] == ' ';
-      std::string prefix;
-      if (text.compare(indent, bullet.size(), bullet) == 0)
-        prefix = bullet;
-      else if (num)
-        prefix = text.substr(indent, n + 2 - indent);
-      bool same = numbered ? num : prefix == bullet;
-      remove &= same;
-      lines.push_back({pos + static_cast<LRESULT>(indent), prefix, same});
-    }
-    sci(SCI_BEGINUNDOACTION);
-    for (size_t i = lines.size(); i-- > 0;) {
-      auto &line = lines[i];
-      std::string prefix = remove     ? ""
-                           : numbered ? std::to_string(i + 1) + ". "
-                                      : bullet;
-      sci(SCI_SETTARGETSTART, line.pos);
-      sci(SCI_SETTARGETEND, line.pos + line.prefix.size());
-      sci(SCI_REPLACETARGET, prefix.size(),
-          reinterpret_cast<LPARAM>(prefix.c_str()));
-    }
-    sci(SCI_ENDUNDOACTION);
-    sci(SCI_SETSEL, sci(SCI_POSITIONFROMLINE, first),
-        sci(SCI_GETLINEENDPOSITION, last));
+    rich.dispatch(IDM_NOTEQU_RICH+static_cast<int>(numbered ? NoteQu::Action::DecimalList : NoteQu::Action::Bullet));
   }
   void command(int id) {
     if (id == Find && editor()) {
@@ -515,7 +485,7 @@ class NoteQuTools {
     } else if (id == PasteFormat && hasPainter)
       apply(painter, NoteQu::All);
     else if (id == Clear)
-      apply(NoteQu::Format{}, NoteQu::All);
+      rich.dispatch(IDM_NOTEQU_RICH+static_cast<int>(NoteQu::Action::ResetAll));
     SetFocus(editor());
     sync();
   }
@@ -658,6 +628,7 @@ class NoteQuTools {
   }
 
 public:
+  NoteQuRichTools rich;
   static void loadFonts() {
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
@@ -674,6 +645,8 @@ public:
     owner = parent;
     view = active;
     language = &speaker;
+    rich.init(parent,profile);
+    rich.sync(editor());
     layoutPath = profile / L"notequ-format-toolbar.cfg";
     layout = NoteQuToolbar::load(layoutPath);
     scale = static_cast<int>(DPIManagerV2::getDpiForWindow(parent));
@@ -756,6 +729,10 @@ public:
     SendMessageW(customizeButton, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
     SetWindowSubclass(customizeButton, buttonProc, 1, reinterpret_cast<DWORD_PTR>(this));
     addTooltip(customizeButton, customizeLabel.c_str());
+    richButton=CreateWindowExW(0,L"BUTTON",L"A\x25BE",WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0,0,1,1,window,reinterpret_cast<HMENU>(static_cast<INT_PTR>(Advanced)),instance,nullptr);
+    SendMessageW(richButton, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    addTooltip(richButton, rich.accessibleTitle());
     std::set<std::wstring> names;
     LOGFONTW lf{};
     lf.lfCharSet = DEFAULT_CHARSET;
@@ -777,7 +754,9 @@ public:
     const int margin = px(10), firstRow = px(8);
     const int buttonWidth = px(28), buttonX = std::max(0, width - margin - buttonWidth);
     const int right = width - margin;
-    int x = margin, y = firstRow, rowEnd = buttonX - px(4), previousGroup = -1;
+    const int advancedX = std::max(0, buttonX - px(44));
+    SetWindowPos(richButton, nullptr, advancedX, firstRow, px(40), px(30), SWP_NOZORDER | SWP_NOACTIVATE);
+    int x = margin, y = firstRow, rowEnd = advancedX - px(4), previousGroup = -1;
     HWND previous = HWND_TOP;
     separators.clear();
     const auto last = std::find_if(layout.rbegin(), layout.rend(),
@@ -838,6 +817,7 @@ public:
   void sync() {
     if (!window || controls.size() != NoteQuToolbar::tools.size() || !editor() || updating)
       return;
+    rich.sync(editor());
     HWND focus = GetFocus();
     if (focus && IsChild(window, focus))
       return;
@@ -855,7 +835,7 @@ public:
       other.end = sci(SCI_GETSELECTIONNEND, i);
       sci(NoteQu::GetFormat, 0, reinterpret_cast<LPARAM>(&other));
       current.mixed |= other.mixed;
-      for (unsigned bit = 1; bit <= NoteQu::Highlight; bit <<= 1) {
+      for (unsigned bit = 1; bit <= NoteQu::All; bit <<= 1) {
         NoteQu::Format a, b;
         a.merge(current.value, bit);
         b.merge(other.value, bit);
@@ -868,21 +848,9 @@ public:
     if (last > first && current.end == sci(SCI_POSITIONFROMLINE, last))
       --last;
     auto kind = [&](LRESULT line) {
-      auto pos = sci(SCI_GETLINEINDENTPOSITION, line);
-      auto len = std::min<LRESULT>(32, sci(SCI_GETLINEENDPOSITION, line) - pos);
-      auto data =
-          reinterpret_cast<const char *>(sci(SCI_GETRANGEPOINTER, pos, len));
-      std::string prefix =
-          data ? std::string(data, static_cast<size_t>(len)) : "";
-      if (prefix.starts_with("\xE2\x80\xA2 ") || prefix.starts_with("* "))
-        return 1;
-      size_t n = 0;
-      while (n < prefix.size() && prefix[n] >= '0' && prefix[n] <= '9')
-        ++n;
-      return n && n + 1 < prefix.size() && prefix[n] == '.' &&
-                     prefix[n + 1] == ' '
-                 ? 2
-                 : 0;
+      NoteQu::ParagraphStyle paragraph;
+      sci(NoteQu::GetBlock,sci(SCI_POSITIONFROMLINE,line),reinterpret_cast<LPARAM>(&paragraph));
+      return paragraph.kind>1 ? 2 : paragraph.kind;
     };
     listState = kind(first);
     mixedList = last - first > 10000;
@@ -954,6 +922,7 @@ public:
     updating = false;
   }
   void destroy() {
+    rich.destroy();
     if (window)
       DestroyWindow(window);
     window = nullptr;

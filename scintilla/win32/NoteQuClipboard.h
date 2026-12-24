@@ -2,95 +2,76 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "NoteQuClipboardImport.h"
+#include "NoteQuTransfer.h"
 #include <windows.h>
-#include <richedit.h>
+#include <memory>
 
-namespace NoteQu::ClipboardImport {
-inline std::string utf8(std::wstring_view v) {
-	const int count = WideCharToMultiByte(CP_UTF8, 0, v.data(), static_cast<int>(v.size()), nullptr, 0, nullptr, nullptr);
-	std::string out(count, 0);
-	if (count)
-		WideCharToMultiByte(CP_UTF8, 0, v.data(), static_cast<int>(v.size()), out.data(), count, nullptr, nullptr);
-	return out;
+namespace NoteQu::WinClipboard {
+inline constexpr wchar_t nativeType[] = L"NoteQu.RichText.v2";
+inline constexpr wchar_t htmlType[] = L"HTML Format";
+inline constexpr wchar_t rtfType[] = L"Rich Text Format";
+
+inline bool available(const wchar_t *name) noexcept {
+	const UINT type = RegisterClipboardFormatW(name);
+	return type && IsClipboardFormatAvailable(type);
 }
 
-// Use the Windows RichEdit reader for RTF code pages, Unicode escapes and font tables.
-inline DWORD CALLBACK readRtf(DWORD_PTR cookie, LPBYTE buffer, LONG requested, LONG *read) {
-	auto &data = *reinterpret_cast<View *>(cookie);
-	*read = static_cast<LONG>(std::min(data.size(), static_cast<size_t>(requested)));
-	memcpy(buffer, data.data(), *read);
-	data.remove_prefix(*read);
-	return 0;
+inline std::string read(const wchar_t *name, bool framed) {
+	const UINT type = RegisterClipboardFormatW(name);
+	if (!type || !IsClipboardFormatAvailable(type))
+		return {};
+	const auto handle = GetClipboardData(type);
+	if (!handle)
+		return {};
+	const size_t length = GlobalSize(handle);
+	const size_t limit = framed ? clipboardNativeLimit : clipboardExternalLimit;
+	// The allocator can round up the requested size. Native data has an
+	// explicit byte count. Standard text formats end at a NUL, if present.
+	if (!length || length > limit+64)
+		return {};
+	const auto ptr = static_cast<const char *>(GlobalLock(handle));
+	if (!ptr)
+		return {};
+	const std::unique_ptr<void, decltype(&GlobalUnlock)> lock(handle, GlobalUnlock);
+	if (framed) {
+		std::uint64_t count = 0;
+		if (length < sizeof(count)) return {};
+		memcpy(&count,ptr,sizeof(count));
+		if (count > limit || count > length-sizeof(count)) return {};
+		return std::string(ptr+sizeof(count),static_cast<size_t>(count));
+	}
+	const size_t count = strnlen(ptr,length);
+	return count <= limit ? std::string(ptr,count) : std::string{};
 }
 
-inline bool readRange(HWND edit, std::wstring_view text, LONG begin, LONG end, Builder &builder) {
-	CHARRANGE range{begin, end};
-	SendMessageW(edit, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
-	CHARFORMAT2W cf{};
-	cf.cbSize = sizeof(cf);
-	SendMessageW(edit, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
-	constexpr DWORD fields = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BACKCOLOR |
-		CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE | CFM_STRIKEOUT;
-	// A mixed selection reports only its common fields. Split until the run is uniform.
-	if ((cf.dwMask & fields) != fields && end - begin > 1) {
-		LONG mid = begin + (end-begin)/2;
-		if (IS_LOW_SURROGATE(text[mid]))
-			++mid;
-		if (mid < end)
-			return readRange(edit, text, begin, mid, builder) && readRange(edit, text, mid, end, builder);
-	}
-	Format f;
-	f.mask = Bold | Italic | Underline | Strike;
-	f.bold = (cf.dwEffects & CFE_BOLD) != 0;
-	f.italic = (cf.dwEffects & CFE_ITALIC) != 0;
-	f.underline = (cf.dwEffects & CFE_UNDERLINE) != 0;
-	f.strike = (cf.dwEffects & CFE_STRIKEOUT) != 0;
-	if (cf.dwMask & CFM_SIZE) {
-		f.mask |= Size;
-		f.size = std::clamp<LONG>(cf.yHeight,120,1920) * 5;
-	}
-	if (cf.dwMask & CFM_FACE)
-		family(f, utf8(cf.szFaceName));
-	if ((cf.dwMask & CFM_COLOR) && !(cf.dwEffects & CFE_AUTOCOLOR)) {
-		f.mask |= Fore;
-		f.fore = cf.crTextColor & 0xffffff;
-	}
-	if ((cf.dwMask & CFM_BACKCOLOR) && !(cf.dwEffects & CFE_AUTOBACKCOLOR)) {
-		f.mask |= Back;
-		f.back = cf.crBackColor & 0xffffff;
-	}
-	return builder.append(text.substr(begin, end-begin), f);
+// Call only while holding the clipboard open. A malformed preferred flavor
+// must not suppress capture of the independent fallbacks.
+inline void snapshot(ClipboardData &data) {
+	data.native = read(nativeType,true);
+	data.legacy = read(L"NoteX.RichText.v1",true);
+	if (data.legacy.empty())
+		data.legacy = read(previousClipboardName().c_str(),true);
+	data.legacyUTF16 = true;
+	data.html = read(htmlType,false);
+	data.rtf = read(rtfType,false);
 }
 
-inline bool rtf(View data, std::wstring_view plain, State &state) {
-	if (data.substr(0,5) != "{\\rtf" || data.find("\\object") != View::npos)
+inline bool publish(const wchar_t *name, std::string_view data, bool framed) {
+	if (data.empty())
 		return false;
-	static const HMODULE module = LoadLibraryExW(L"msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-	if (!module)
-		return false;
-	const auto edit = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_POPUP | ES_MULTILINE,
-		0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-	if (!edit)
-		return false;
-	const std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(edit, DestroyWindow);
-	SendMessageW(edit, EM_EXLIMITTEXT, 0, maxBytes);
-	EDITSTREAM stream{reinterpret_cast<DWORD_PTR>(&data), 0, readRtf};
-	SendMessageW(edit, EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
-	if (stream.dwError)
-		return false;
-	GETTEXTLENGTHEX lengthInfo{GTL_NUMCHARS | GTL_PRECISE, 1200};
-	const auto length = SendMessageW(edit, EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&lengthInfo), 0);
-	if (length <= 0 || length > static_cast<LRESULT>(maxBytes))
-		return false;
-	std::wstring text(length+1, 0);
-	GETTEXTEX info{static_cast<DWORD>(text.size()*sizeof(wchar_t)), GT_DEFAULT, 1200, nullptr, nullptr};
-	const auto count = SendMessageW(edit, EM_GETTEXTEX, reinterpret_cast<WPARAM>(&info),
-		reinterpret_cast<LPARAM>(text.data()));
-	if (count <= 0 || count > length)
-		return false;
-	text.resize(count);
-	Builder builder(plain);
-	return readRange(edit, text, 0, static_cast<LONG>(count), builder) && builder.finish(state);
+	const UINT type = RegisterClipboardFormatW(name);
+	if (!type) return false;
+	const std::uint64_t count = data.size();
+	const size_t prefix = framed ? sizeof(count) : 0;
+	const auto handle = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, prefix+data.size()+(framed ? 0 : 1));
+	if (!handle) return false;
+	if (auto dest = static_cast<char *>(GlobalLock(handle))) {
+		if (framed) memcpy(dest,&count,prefix);
+		memcpy(dest+prefix,data.data(),data.size());
+		GlobalUnlock(handle);
+		if (SetClipboardData(type,handle)) return true;
+	}
+	GlobalFree(handle);
+	return false;
 }
-} // namespace NoteQu::ClipboardImport
+} // namespace NoteQu::WinClipboard

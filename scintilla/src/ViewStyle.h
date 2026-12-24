@@ -121,6 +121,20 @@ public:
 	std::vector<Style> styles;
     static constexpr unsigned richStyleBase = 0x40000000U;
     std::vector<Style> richStyles;
+    std::map<unsigned, Style> richCapStyles;
+    bool highContrast = false;
+    double pointScale = 0.01; // Device units per hundredth point at this zoom.
+    const NoteQu::Format &RunFormat(unsigned index) const noexcept {
+        static const NoteQu::Format plain;
+        const size_t format = index < richStyleBase ? 0 : 1 + (index - richStyleBase) / 256;
+        return format && format < richFormats.size() ? richFormats[format] : plain;
+    }
+    const Style &CapStyle(unsigned index) const noexcept {
+        const auto it = richCapStyles.find(index);
+        return it == richCapStyles.end() ? RenderStyle(index) : it->second;
+    }
+    XYPOSITION BaselineShift(unsigned index) const noexcept;
+    XYPOSITION DecorationThickness(unsigned index) const noexcept;
     std::vector<NoteQu::Format> richFormats;
     std::uint64_t richRevision = static_cast<std::uint64_t>(-1);
     unsigned RenderIndex(unsigned base, unsigned format) const noexcept {

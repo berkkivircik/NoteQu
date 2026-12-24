@@ -55,6 +55,7 @@
 #include "Selection.h"
 #include "PositionCache.h"
 #include "EditModel.h"
+#include "NoteQuBlocks.h"
 
 using namespace Scintilla;
 using namespace Scintilla::Internal;
@@ -201,35 +202,93 @@ void EditModel::UpdateRichMetrics(const ViewStyle &vs) {
     const bool annotations=vs.annotationVisible != AnnotationVisible::Hidden;
     if(metricsAnnotations != annotations) measuredContractionRevision=size_t(-1);
     metricsAnnotations=annotations;
-    if (measuredDocument == pdoc && measuredRichRevision == pdoc->rich.revision)
+    if (measuredDocument == pdoc && measuredRichRevision == pdoc->rich.revision && editedLine < 0)
         return;
+    const auto count = pdoc->LinesTotal();
+    const bool local = editedLine >= 0 && editedLine < count && measuredDocument == pdoc &&
+        static_cast<size_t>(count) == richLineMetrics.size();
     measuredDocument = pdoc;
     measuredRichRevision = pdoc->rich.revision;
+    const auto &state = pdoc->rich.state;
+    const auto measure = [&](Sci::Line line) {
+        const auto start = pdoc->LineStart(line), end = pdoc->LineEnd(line);
+        auto run = std::upper_bound(state.runs.begin(), state.runs.end(), start,
+            [](NoteQu::Position pos, const NoteQu::Run &item) { return pos < item.end; });
+        if (run == state.runs.end() || run->start >= end) return baseLineMetrics;
+        XYPOSITION ascent = 1, descent = 0;
+        unsigned previous = ~0u;
+        for (auto p = start; p < end; ++p) {
+            if (run != state.runs.end() && p >= run->end) ++run;
+            const auto rich = run != state.runs.end() && p >= run->start ? run->style : 0;
+            const auto index = vs.RenderIndex(pdoc->StyleIndexAt(p), rich);
+            if (index == previous) continue;
+            previous = index;
+            const auto &style = vs.RenderStyle(index);
+            const auto shift = vs.BaselineShift(index);
+            const auto &format = vs.RunFormat(index);
+            ascent = std::max(ascent, style.ascent - shift);
+            descent = std::max(descent, style.descent + shift);
+            if (style.underline && format.underlineStyle)
+                descent = std::max(descent, shift + 1 + 3 * vs.DecorationThickness(index));
+        }
+        ascent = std::max(1.0, ascent + vs.extraAscent);
+        descent = std::max(0.0, descent + vs.extraDescent);
+        return LineMetrics{ascent, descent, std::max(1, static_cast<int>(std::ceil(ascent + descent)))};
+    };
+    const auto pixels = [&vs](int n) { return static_cast<int>(std::lround(n * vs.pointScale)); };
+    const auto applyParagraph = [&](LineMetrics &metrics, const NoteQu::ParagraphStyle &style) {
+        if (style.kind) {
+            metrics.ascent = std::max(metrics.ascent, baseLineMetrics.ascent);
+            metrics.descent = std::max(metrics.descent, baseLineMetrics.descent);
+            metrics.height = static_cast<int>(std::ceil(metrics.ascent + metrics.descent));
+        }
+        const int height = std::max(1, static_cast<int>(std::round(metrics.height * style.lineSpacing / 100.0)));
+        const int top = (height - metrics.height) / 2;
+        metrics.ascent += top;
+        metrics.descent += height - metrics.height - top;
+        metrics.height = height;
+        metrics.before = pixels(style.before);
+        metrics.after = pixels(style.after);
+    };
+    if (local && (!state.runs.empty() || !state.blocks.empty())) {
+        // Edits within a single hard line can shift byte offsets but do not
+        // renumber lists. Keep other lines and the prefix sums when possible.
+        auto metrics = measure(editedLine);
+        const auto block = state.blocks.find(pdoc->LineStart(editedLine));
+        if (block != state.blocks.end()) applyParagraph(metrics, block->second);
+        const auto &old = richLineMetrics[editedLine];
+        if (metrics.height != old.height || metrics.before != old.before || metrics.after != old.after)
+            measuredContractionRevision = size_t(-1);
+        richLineMetrics[editedLine] = metrics;
+        editedLine = -1;
+        return;
+    }
+    editedLine = -1;
     measuredContractionRevision = size_t(-1);
     richLineY.clear();
     richLineMetrics.clear();
-    if (pdoc->rich.state.runs.empty()) return;
-    const auto count = pdoc->LinesTotal();
+    listLabels.clear();
+    if (state.runs.empty() && state.blocks.empty()) return;
     richLineMetrics.assign(static_cast<size_t>(count), baseLineMetrics);
-    std::vector<bool> affected(static_cast<size_t>(count));
-    for (const auto &run : pdoc->rich.state.runs) {
-        const auto first = pdoc->SciLineFromPosition(run.start);
+    Sci::Line measured = -1;
+    for (const auto &run : state.runs) {
+        const auto first = std::max(measured + 1, pdoc->SciLineFromPosition(run.start));
         const auto last = pdoc->SciLineFromPosition(run.end - 1);
-        for (auto line = first; line <= last; ++line) affected[line] = true;
+        for (auto line = first; line <= last; ++line) richLineMetrics[line] = measure(line);
+        measured = last;
     }
-    for (Sci::Line line = 0; line < count; ++line) {
-        if (!affected[line]) continue;
-        auto start = pdoc->LineStart(line), end = pdoc->LineEnd(line);
-        XYPOSITION ascent = 1, descent = 0;
-        do {
-            const auto &style = vs.RenderStyle(vs.RenderIndex(pdoc->StyleIndexAt(start), pdoc->rich.at(start)));
-            ascent = std::max(ascent, style.ascent);
-            descent = std::max(descent, style.descent);
-        } while (++start < end);
-        ascent = std::max(1.0, ascent + vs.extraAscent);
-        descent = std::max(0.0, descent + vs.extraDescent);
-        richLineMetrics[line] = {ascent, descent, std::max(1, static_cast<int>(std::ceil(ascent + descent)))};
+    // Number all lists in document order, independent of folds or soft wraps.
+    std::map<int, NoteQu::ListSequence> sequences;
+    for (const auto &[pos, style] : state.blocks) {
+        const auto line = pdoc->SciLineFromPosition(pos);
+        if (style.kind)
+            listLabels.emplace_hint(listLabels.end(), line, sequences[style.listId].next(style));
+        applyParagraph(richLineMetrics[line], style);
     }
+}
+std::string_view EditModel::LabelForLine(Sci::Line line) const noexcept {
+    const auto found = listLabels.find(line);
+    return found == listLabels.end() ? std::string_view{} : std::string_view(found->second);
 }
 EditModel::LineMetrics EditModel::MetricsForLine(Sci::Line line) const noexcept {
     return line >= 0 && static_cast<size_t>(line) < richLineMetrics.size() ? richLineMetrics[line] : baseLineMetrics;
@@ -243,7 +302,9 @@ void EditModel::EnsureRichLineY() const {
     for (size_t line = 0; line < richLineMetrics.size(); ++line) {
         const int rows = pcs->GetVisible(line) ? pcs->GetHeight(line) : 0;
         const int annotations = rows && metricsAnnotations ? std::min(rows, pdoc->AnnotationLines(line)) : 0;
-        richLineY[line + 1] = richLineY[line] + (rows - annotations) * richLineMetrics[line].height + annotations * baseLineMetrics.height;
+        const auto &metrics = richLineMetrics[line];
+        richLineY[line + 1] = richLineY[line] + static_cast<double>(rows - annotations) * metrics.height +
+            (rows > annotations ? metrics.before + metrics.after : 0) + static_cast<double>(annotations) * baseLineMetrics.height;
     }
 }
 double EditModel::DisplayY(Sci::Line displayLine) const {
@@ -254,7 +315,10 @@ double EditModel::DisplayY(Sci::Line displayLine) const {
     const auto doc = pcs->DocFromDisplay(displayLine);
     const auto sub = displayLine - pcs->DisplayFromDoc(doc);
     const auto rows = pcs->GetHeight(doc) - (metricsAnnotations ? pdoc->AnnotationLines(doc) : 0);
-    return richLineY[doc] + std::min(sub, static_cast<Sci::Line>(rows)) * MetricsForLine(doc).height + std::max<Sci::Line>(0, sub - rows) * base;
+    const auto metrics = MetricsForLine(doc);
+    return richLineY[doc] + static_cast<double>(std::min(sub, static_cast<Sci::Line>(rows))) * metrics.height +
+        (sub > 0 ? metrics.before : 0) + (sub >= rows && rows > 0 ? metrics.after : 0) +
+        static_cast<double>(std::max<Sci::Line>(0, sub - rows)) * base;
 }
 Sci::Line EditModel::DisplayLineFromY(double y) const {
     const int base = std::max(1, baseLineMetrics.height);
@@ -262,10 +326,12 @@ Sci::Line EditModel::DisplayLineFromY(double y) const {
     EnsureRichLineY();
     if (y >= richLineY.back()) return pcs->LinesDisplayed() + static_cast<Sci::Line>((y - richLineY.back()) / base);
     const auto doc = static_cast<Sci::Line>(std::upper_bound(richLineY.begin(), richLineY.end(), y) - richLineY.begin() - 1);
-    const int height = MetricsForLine(doc).height;
+    const auto metrics = MetricsForLine(doc);
     const int rows = pcs->GetHeight(doc) - (metricsAnnotations ? pdoc->AnnotationLines(doc) : 0);
-    const double offset = y - richLineY[doc];
-    const auto sub = offset < rows * height ? static_cast<Sci::Line>(offset / height) : rows + static_cast<Sci::Line>((offset - rows * height) / base);
+    const double offset = y - richLineY[doc] - metrics.before;
+    const double textEnd = static_cast<double>(rows) * metrics.height + metrics.after;
+    const auto sub = offset < textEnd ? std::clamp<Sci::Line>(static_cast<Sci::Line>(offset / metrics.height), 0, std::max(0, rows - 1))
+        : rows + static_cast<Sci::Line>((offset - textEnd) / base);
     return pcs->DisplayFromDoc(doc) + sub;
 }
 int EditModel::DisplayHeight(Sci::Line displayLine) const {
@@ -273,12 +339,22 @@ int EditModel::DisplayHeight(Sci::Line displayLine) const {
 }
 int EditModel::MaximumLineHeight() const noexcept {
     int height = baseLineMetrics.height;
-    for (const auto &metrics : richLineMetrics) height = std::max(height, metrics.height);
+    for (const auto &metrics : richLineMetrics) height = std::max(height, metrics.height + metrics.before + metrics.after);
     return height;
 }
 
-const Style &EditModel::StyleAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept {
+unsigned EditModel::StyleIndexAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept {
     const auto line = pdoc->SciLineFromPosition(position);
     if (position > pdoc->LineStart(line) && position >= pdoc->LineEnd(line)) --position;
-    return vs.RenderStyle(vs.RenderIndex(pdoc->StyleIndexAt(position), pdoc->rich.at(position)));
+    return vs.RenderIndex(pdoc->StyleIndexAt(position), pdoc->rich.at(position));
+}
+
+const Style &EditModel::StyleAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept {
+    return vs.RenderStyle(StyleIndexAtCaret(position, vs));
+}
+
+XYPOSITION EditModel::CaretTopOffset(Sci::Position position, const ViewStyle &vs) const noexcept {
+    const auto index = StyleIndexAtCaret(position, vs);
+    const auto metrics = MetricsForLine(pdoc->SciLineFromPosition(position));
+    return std::max(0.0, metrics.ascent + vs.BaselineShift(index) - vs.RenderStyle(index).ascent);
 }

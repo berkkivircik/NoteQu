@@ -2743,7 +2743,7 @@ void ScintillaWin::UpdateSystemCaret() {
 			DestroySystemCaret();
 			CreateSystemCaret();
 		}
-        pos.y += std::max(0.0, MetricsForLine(pdoc->SciLineFromPosition(CurrentPosition())).ascent - StyleAtCaret(CurrentPosition(), vs).ascent);
+        pos.y += CaretTopOffset(CurrentPosition(), vs);
 		::SetCaretPos(static_cast<int>(pos.x), static_cast<int>(pos.y));
 	}
 }
@@ -3040,7 +3040,9 @@ void ScintillaWin::Copy() {
 bool ScintillaWin::CanPaste() {
 	if (!Editor::CanPaste())
 		return false;
-	return ::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
+	using namespace NoteQu::WinClipboard;
+	return ::IsClipboardFormatAvailable(CF_UNICODETEXT) || available(nativeType) ||
+		available(htmlType) || available(rtfType);
 }
 
 namespace {
@@ -3079,8 +3081,12 @@ public:
 		hand = {};
 		return handCopy;
 	}
-	void SetClip(UINT uFormat) noexcept {
-		::SetClipboardData(uFormat, Unlock());
+	bool SetClip(UINT uFormat) noexcept {
+		const auto handle = Unlock();
+		if (::SetClipboardData(uFormat, handle))
+			return true;
+		::GlobalFree(handle);
+		return false;
 	}
 	explicit operator bool() const noexcept {
 		return ptr != nullptr;
@@ -3141,110 +3147,57 @@ bool SupportedFormat(const FORMATETC *pFE) noexcept {
 
 }
 
-namespace {
-std::string ClipboardBytes(const wchar_t *name, size_t limit) {
-	const auto type = RegisterClipboardFormatW(name);
-	if (!type || !IsClipboardFormatAvailable(type))
-		return {};
-	const auto handle = GetClipboardData(type);
-	if (!handle)
-		return {};
-	const size_t length = GlobalSize(handle);
-	if (length == 0 || length > limit)
-		return {};
-	const auto data = static_cast<const char *>(GlobalLock(handle));
-	if (!data)
-		return {};
-	const std::unique_ptr<void, decltype(&GlobalUnlock)> lock(handle, GlobalUnlock);
-	return std::string(data, length);
-}
-}
-
 void ScintillaWin::Paste() {
+	if (!Editor::CanPaste())
+		return;
 	bool isLine = false;
 	bool isRectangular = false;
-	std::wstring unicode;
-	std::string native, html, rtf;
-
+	NoteQu::ClipboardData data;
 	{
 		Clipboard clipboard(MainHWND());
-		if (!clipboard) {
+		if (!clipboard)
 			return;
-		}
-
 		isLine = SelectionEmpty() &&
 			(::IsClipboardFormatAvailable(cfLineSelect) || ::IsClipboardFormatAvailable(cfVSLineTag));
-		isRectangular = (::IsClipboardFormatAvailable(cfColumnSelect) != 0);
-
+		isRectangular = ::IsClipboardFormatAvailable(cfColumnSelect) != 0;
 		if (!isRectangular) {
-			// Evaluate "Borland IDE Block Type" explicitly
-			GlobalMemory memBorlandSelection(::GetClipboardData(cfBorlandIDEBlockType));
-			if (memBorlandSelection) {
-				isRectangular = (memBorlandSelection.Size() == 1) && (static_cast<BYTE *>(memBorlandSelection.ptr)[0] == 0x02);
-				memBorlandSelection.Unlock();
+			GlobalMemory borland(::GetClipboardData(cfBorlandIDEBlockType));
+			if (borland) {
+				isRectangular = borland.Size() == 1 && static_cast<BYTE *>(borland.ptr)[0] == 0x02;
+				borland.Unlock();
 			}
 		}
-
-		const auto handle = GetClipboardData(CF_UNICODETEXT);
-		const auto text = static_cast<const wchar_t *>(GlobalLock(handle));
-		if (!text)
+		if (const auto handle = ::GetClipboardData(CF_UNICODETEXT)) {
+			if (const auto text = static_cast<const wchar_t *>(::GlobalLock(handle))) {
+				const std::unique_ptr<void, decltype(&GlobalUnlock)> lock(handle, GlobalUnlock);
+				const size_t length = wcsnlen(text, ::GlobalSize(handle)/sizeof(wchar_t));
+				data.plain = StringEncode(std::wstring_view(text,length),CP_UTF8);
+			}
+		}
+		if (!isRectangular && !isLine && sel.Count() == 1 && !sel.IsRectangular())
+			NoteQu::WinClipboard::snapshot(data);
+	}
+	if (!isRectangular && !isLine && sel.Count() == 1 && !sel.IsRectangular()) {
+		auto fragment = NoteQu::importFragment(data);
+		if (!fragment)
 			return;
-		const std::unique_ptr<void, decltype(&GlobalUnlock)> lock(handle, GlobalUnlock);
-		unicode.assign(text, wcsnlen(text, GlobalSize(handle)/sizeof(wchar_t)));
-		if (sel.Count() == 1 && !isLine && !isRectangular && !pdoc->IsReadOnly()) {
-			native = ClipboardBytes(L"NoteX.RichText.v1", 64 * 1024 * 1024);
-			if (native.empty())
-				native = ClipboardBytes(NoteQu::previousClipboardName().c_str(), 64 * 1024 * 1024);
-			if (native.empty()) {
-				html = ClipboardBytes(L"HTML Format", NoteQu::ClipboardImport::maxBytes);
-				rtf = ClipboardBytes(L"Rich Text Format", NoteQu::ClipboardImport::maxBytes);
-			}
-		}
+		if ((convertPastes || !IsUnicodeMode()) && !NoteQu::convertFragment(*fragment, [&](std::string_view value) {
+			auto part = IsUnicodeMode() ? std::string(value) : EncodeWString(StringDecode(value,CP_UTF8));
+			return convertPastes ? Document::TransformLineEnds(part,pdoc->eolMode) : part;
+		}))
+			return;
+		PasteFragment(std::move(*fragment));
+		return;
 	}
-
-	NoteQu::State pasted;
-	bool formatted = false;
-	if (native.size() >= 8) {
-		std::uint64_t length = 0;
-		memcpy(&length, native.data(), sizeof(length));
-		if (length <= native.size()-8)
-			formatted = NoteQu::decode(native.substr(8, static_cast<size_t>(length)), pasted, unicode.size());
-	}
-	if (!formatted && !html.empty())
-		formatted = NoteQu::ClipboardImport::html(std::string_view(html.c_str()), unicode, pasted);
-	if (!formatted && !rtf.empty())
-		formatted = NoteQu::ClipboardImport::rtf(rtf, unicode, pasted);
-
-	const std::string putf = EncodeWString(unicode);
-	if (formatted) {
-		// Convert disjoint ranges incrementally. Re-encoding every prefix makes large tables quadratic.
-		auto remap = [&](auto &ranges) {
-			size_t cursor = 0;
-			NoteQu::Position bytes = 0;
-			auto advance = [&](NoteQu::Position &offset) {
-				const auto end = static_cast<size_t>(offset);
-				auto part = EncodeWString(std::wstring_view(unicode).substr(cursor, end-cursor));
-				if (convertPastes)
-					part = Document::TransformLineEnds(part, pdoc->eolMode);
-				bytes += part.size();
-				cursor = end;
-				offset = bytes;
-			};
-			for (auto &range : ranges) {
-				advance(range.start);
-				advance(range.end);
-			}
-		};
-		remap(pasted.runs);
-		remap(pasted.links);
-	}
+	if (data.plain.empty())
+		return;
+	auto text = IsUnicodeMode() ? std::move(data.plain) : EncodeWString(StringDecode(data.plain,CP_UTF8));
+	if (text.empty())
+		return;
 	UndoGroup ug(pdoc);
 	const PasteShape pasteShape = isRectangular ? PasteShape::rectangular : (isLine ? PasteShape::line : PasteShape::stream);
 	ClearSelection(multiPasteMode == MultiPaste::Each);
-	const auto insertStart = sel.MainCaret();
-	InsertPasteShape(putf, pasteShape);
-	if (formatted)
-		pdoc->ApplyPastedFormat(insertStart, sel.MainCaret(), pasted);
+	InsertPasteShape(text,pasteShape);
 	Redraw();
 }
 
@@ -3685,34 +3638,49 @@ void ScintillaWin::CopyToGlobal(GlobalMemory &gmUnicode, const SelectionText &se
 }
 
 void ScintillaWin::CopyToClipboard(const SelectionText &selectedText) {
-	Clipboard clipboard(MainHWND());
-	if (!clipboard) {
+	using namespace NoteQu::WinClipboard;
+	clipboardPublished = false;
+	if (selectedText.Empty())
 		return;
+	std::optional<NoteQu::ClipboardData> data;
+	if (!selectedText.rectangular) {
+		NoteQu::Fragment fragment{std::string(selectedText.AsView()), selectedText.richSelection,
+			selectedText.firstComplete, selectedText.lastComplete};
+		const auto cp = CodePageFromCharSet(selectedText.characterSet,selectedText.codePage);
+		if (IsUnicodeMode() || NoteQu::convertFragment(fragment,[&](std::string_view value) {
+			return StringEncode(StringDecode(value,cp),CP_UTF8);
+		}))
+			data = NoteQu::exportFragment(fragment);
 	}
-	::EmptyClipboard();
 
 	GlobalMemory uniText;
-	CopyToGlobal(uniText, selectedText);
-	if (uniText) {
-		uniText.SetClip(CF_UNICODETEXT);
+	if (data) {
+		const auto wide = StringDecode(data->plain,CP_UTF8);
+		if (wide.empty())
+			return;
+		uniText.Allocate((wide.size()+1)*sizeof(wchar_t));
+		if (uniText)
+			memcpy(uniText.ptr,wide.c_str(),(wide.size()+1)*sizeof(wchar_t));
+	} else {
+		CopyToGlobal(uniText,selectedText);
 	}
-
-    if(!selectedText.rectangular && !selectedText.lineCopy) {
-        auto state=selectedText.richSelection;
-        const auto cp=IsUnicodeMode()?CP_UTF8:CodePageFromCharSet(selectedText.characterSet,selectedText.codePage);
-        auto remap = [&](auto &ranges) {
-            for (auto &range : ranges) {
-                range.start = MultiByteToWideChar(cp, 0, selectedText.Data(), static_cast<int>(range.start), nullptr, 0);
-                range.end = MultiByteToWideChar(cp, 0, selectedText.Data(), static_cast<int>(range.end), nullptr, 0);
-            }
-        };
-        remap(state.runs);
-        remap(state.links);
-        auto bytes=NoteQu::encode(state);std::uint64_t size=bytes.size();
-        GlobalMemory format;format.Allocate(bytes.size()+8);
-        if(format){memcpy(format.ptr,&size,8);memcpy(static_cast<char*>(format.ptr)+8,bytes.data(),bytes.size());format.SetClip(RegisterClipboardFormatW(L"NoteX.RichText.v1"));}
-    }
-    if (selectedText.rectangular) {
+	if (!uniText)
+		return;
+	Clipboard clipboard(MainHWND());
+	if (!clipboard || !::EmptyClipboard()) {
+		::GlobalFree(uniText.Unlock());
+		return;
+	}
+	if (!uniText.SetClip(CF_UNICODETEXT))
+		return;
+	clipboardPublished = !NoteQu::hasUserFormatting(selectedText.richSelection);
+	if (data) {
+		const bool native = publish(nativeType,data->native,true);
+		publish(htmlType,NoteQu::windowsHTML(data->html),false);
+		publish(rtfType,data->rtf,false);
+		clipboardPublished = clipboardPublished || native;
+	}
+	if (selectedText.rectangular) {
 		::SetClipboardData(cfColumnSelect, {});
 
 		GlobalMemory borlandSelection;

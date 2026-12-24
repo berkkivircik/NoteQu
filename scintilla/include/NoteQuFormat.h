@@ -5,10 +5,12 @@
 // NoteQu per-range formatting. Independent of lexer styles and file encoding.
 #pragma once
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,8 +37,13 @@ enum Field : unsigned
     Fore = 64,
     Back = 128,
     Highlight = 256,
-    All = 511
+    LegacyAll = 511,
+    Baseline = 512,
+    Tracking = 1024,
+    SmallCaps = 2048,
+    All = LegacyAll | Baseline | Tracking | SmallCaps
 };
+constexpr unsigned HasFormatting = 51016;
 constexpr unsigned GetFormat = 51001, ApplyFormat = 51002, GetState = 51003, SetState = 51004;
 constexpr unsigned GetLink = 51005, ApplyLink = 51006, GetNextLink = 51007, HasLinks = 51008;
 constexpr size_t maxLinkTargetBytes = 8192;
@@ -47,11 +54,15 @@ struct Format
     std::string family;
     int size = 1300; // hundredths of a point, matching Scintilla fractional font sizes
     std::uint32_t fore = 0, back = 0, highlight = 0;
+    int baseline = 0, tracking = 0, underlineStyle = 0;
+    bool smallCaps = false, doubleStrike = false;
     bool operator==(const Format &b) const
     {
         return mask == b.mask && bold == b.bold && italic == b.italic && underline == b.underline &&
                strike == b.strike && family == b.family && size == b.size && fore == b.fore &&
-               back == b.back && highlight == b.highlight;
+               back == b.back && highlight == b.highlight && baseline == b.baseline &&
+               tracking == b.tracking && underlineStyle == b.underlineStyle &&
+               smallCaps == b.smallCaps && doubleStrike == b.doubleStrike;
     }
     void merge(const Format &b, unsigned fields)
     {
@@ -64,6 +75,16 @@ struct Format
             underline = (b.mask & Underline) ? b.underline : false;
         if (fields & Strike)
             strike = (b.mask & Strike) ? b.strike : false;
+        if (fields & Underline)
+            underlineStyle = underline ? b.underlineStyle : 0;
+        if (fields & Strike)
+            doubleStrike = strike && b.doubleStrike;
+        if (fields & Baseline)
+            baseline = (b.mask & Baseline) ? b.baseline : 0;
+        if (fields & Tracking)
+            tracking = (b.mask & Tracking) ? b.tracking : 0;
+        if (fields & SmallCaps)
+            smallCaps = (b.mask & SmallCaps) && b.smallCaps;
         if (fields & Family)
             family = (b.mask & Family) ? b.family : "";
         if (fields & Size)
@@ -119,12 +140,51 @@ inline bool validLinkTarget(const std::string &target) noexcept
     }
     return true;
 }
+// Paragraph offsets, like run and link endpoints, are document byte offsets.
+// Indents and spacing use hundredths of a point, except lineSpacing (percent).
+struct ParagraphStyle
+{
+    int align = 0, left = 0, right = 0, first = 0, before = 0, after = 0;
+    int lineSpacing = 100;
+    int listId = 0, level = 0, kind = 0, start = 1;
+    bool restart = false;
+    std::vector<int> ancestors{}; // Parent counters for an excerpt starting inside a nested list.
+    bool operator==(const ParagraphStyle &) const = default;
+};
+using Blocks = std::map<Position, ParagraphStyle>;
 struct State
 {
     std::vector<Format> formats{Format{}};
     std::vector<Run> runs;
     std::vector<Link> links;
+    Blocks blocks;
 };
+inline bool validFormat(const Format &f) {
+    return f.mask<=All && f.family.size()<=256 && f.size>=600 && f.size<=9600 &&
+           f.baseline>=-1 && f.baseline<=1 && f.tracking>=-9600 && f.tracking<=9600 &&
+           f.underlineStyle>=0 && f.underlineStyle<=4;
+}
+inline bool hasUserFormatting(const State &s) noexcept
+{
+    return !s.runs.empty() || !s.links.empty() || !s.blocks.empty();
+}
+inline bool fitsV1(const State &s) noexcept
+{
+    if (!s.blocks.empty()) return false;
+    for (const auto &r : s.runs) {
+        if (r.style >= s.formats.size()) return false;
+        const auto &f = s.formats[r.style];
+        if ((f.mask & ~LegacyAll) || f.underlineStyle || f.doubleStrike) return false;
+    }
+    return true;
+}
+inline ParagraphStyle paragraphAt(const State &s, Position start)
+{
+    const auto it = s.blocks.find(start);
+    return it == s.blocks.end() ? ParagraphStyle{} : it->second;
+}
+inline bool validParagraph(const ParagraphStyle &v) noexcept;
+inline std::string listLabel(const State &s, Position pos);
 struct SelectionFormat
 {
     Position start = 0, end = 0;
@@ -146,7 +206,26 @@ struct Restore
 // Versioned bounded wire format shared by sidecars and the private clipboard type.
 inline std::string encode(const State &s)
 {
-    std::string out(s.links.empty() ? "NOTEX01\0" : "NOTEX02\0", 8);
+    const bool rich = !fitsV1(s);
+    if (!rich && std::any_of(s.formats.begin(), s.formats.end(), [](const Format &f) {
+        return (f.mask & ~LegacyAll) || f.doubleStrike || f.underlineStyle;
+    })) {
+        // Undo may still reference advanced styles which are no longer in use.
+        State compact;
+        compact.links = s.links;
+        std::vector<unsigned> map(s.formats.size());
+        for (auto run : s.runs) {
+            if (!run.style || run.style >= map.size()) return {};
+            if (!map[run.style]) {
+                map[run.style] = static_cast<unsigned>(compact.formats.size());
+                compact.formats.push_back(s.formats[run.style]);
+            }
+            run.style = map[run.style];
+            compact.runs.push_back(run);
+        }
+        return encode(compact);
+    }
+    std::string out(rich ? "NQSTATE2" : s.links.empty() ? "NOTEX01\0" : "NOTEX02\0", 8);
     auto number = [&](std::uint64_t n)
     {
         for (int i = 0; i < 8; ++i)
@@ -164,6 +243,10 @@ inline std::string encode(const State &s)
         number(f.highlight);
         number(f.family.size());
         out += f.family;
+        if (rich) {
+            number(f.baseline); number(f.tracking); number(f.underlineStyle);
+            number((f.smallCaps ? 1 : 0) | (f.doubleStrike ? 2 : 0));
+        }
     }
     for (auto r : s.runs)
     {
@@ -171,7 +254,7 @@ inline std::string encode(const State &s)
         number(r.end);
         number(r.style);
     }
-    if (!s.links.empty())
+    if (rich || !s.links.empty())
     {
         number(s.links.size());
         for (const auto &link : s.links)
@@ -182,11 +265,21 @@ inline std::string encode(const State &s)
             out += link.target;
         }
     }
+    if (rich) {
+        number(s.blocks.size());
+        for (const auto &[at, v] : s.blocks) {
+            number(at);
+            for (int n : {v.align, v.left, v.right, v.first, v.before, v.after, v.lineSpacing,
+                          v.listId, v.level, v.kind, v.start, static_cast<int>(v.restart) + 2*static_cast<int>(v.ancestors.size())}) number(n);
+            for (int n : v.ancestors) number(n);
+        }
+    }
     return out;
 }
 inline bool decode(const std::string &in, State &result, Position length)
 {
-    const bool withLinks = in.compare(0, 8, "NOTEX02\0", 8) == 0;
+    const bool rich = in.compare(0, 8, "NQSTATE2", 8) == 0;
+    const bool withLinks = rich || in.compare(0, 8, "NOTEX02\0", 8) == 0;
     if (length < 0 || in.size() < 24 || (!withLinks && in.compare(0, 8, std::string("NOTEX01\0", 8)) &&
         in.compare(0, 8, std::string(previousWireMagic, 8))))
         return false;
@@ -204,6 +297,14 @@ inline bool decode(const std::string &in, State &result, Position length)
             n |= std::uint64_t(static_cast<unsigned char>(in[p++])) << (i * 8);
         return n;
     };
+    auto integer = [&]() {
+        const auto value = std::bit_cast<std::int64_t>(number());
+        if (value < (std::numeric_limits<int>::min)() || value > (std::numeric_limits<int>::max)()) {
+            ok = false;
+            return 0;
+        }
+        return static_cast<int>(value);
+    };
     auto nf = number(), nr = number();
     if (!nf || nf > 4096 || nr > 1000000 || nf * 56 + nr * 24 > in.size() - 24)
         return false;
@@ -214,7 +315,7 @@ inline bool decode(const std::string &in, State &result, Position length)
         Format f;
         auto mask = number(), flags = number(), size = number(), fore = number(), back = number(),
              highlight = number(), n = number();
-        if (!ok || mask > All || flags > 15 || size < 600 || size > 9600 || fore > 0xffffff ||
+        if (!ok || mask > (rich ? All : LegacyAll) || flags > 15 || size < 600 || size > 9600 || fore > 0xffffff ||
             back > 0xffffff || highlight > 0xffffff || n > 256 || n > in.size() - p)
             return false;
         f.mask = static_cast<unsigned>(mask);
@@ -230,6 +331,14 @@ inline bool decode(const std::string &in, State &result, Position length)
         p += static_cast<size_t>(n);
         if (f.family.find('\0') != std::string::npos)
             return false;
+        if (rich) {
+            f.baseline = integer(); f.tracking = integer(); f.underlineStyle = integer();
+            const auto extra = number();
+            if (!ok || f.baseline < -1 || f.baseline > 1 || f.tracking < -9600 || f.tracking > 9600 ||
+                f.underlineStyle < 0 || f.underlineStyle > 4 || extra > 3) return false;
+            f.smallCaps = (extra & 1) != 0;
+            f.doubleStrike = (extra & 2) != 0;
+        }
         s.formats.push_back(f);
     }
     if (!(s.formats[0] == Format{}))
@@ -247,7 +356,7 @@ inline bool decode(const std::string &in, State &result, Position length)
     if (withLinks)
     {
         const auto count = number();
-        if (!ok || count == 0 || count > 1000000 || count > (in.size() - p) / 25)
+        if (!ok || (!rich && count == 0) || count > 1000000 || count > (in.size() - p) / 25)
             return false;
         previous = 0;
         for (std::uint64_t i = 0; i < count; ++i)
@@ -262,6 +371,26 @@ inline bool decode(const std::string &in, State &result, Position length)
             p += static_cast<size_t>(size);
             s.links.push_back({static_cast<Position>(start), static_cast<Position>(end), std::move(target)});
             previous = static_cast<Position>(end);
+        }
+    }
+    if (rich) {
+        const auto count = number();
+        if (!ok || count > 1000000 || count > (in.size() - p) / (13 * 8)) return false;
+        previous = -1;
+        for (std::uint64_t i=0; i<count; ++i) {
+            const auto offset = number();
+            ParagraphStyle v;
+            v.align = integer(); v.left = integer(); v.right = integer(); v.first = integer();
+            v.before = integer(); v.after = integer(); v.lineSpacing = integer();
+            v.listId = integer(); v.level = integer(); v.kind = integer(); v.start = integer();
+            const auto flags = number();
+            if (!ok || flags>17 || offset > static_cast<std::uint64_t>(length) ||
+                static_cast<Position>(offset) <= previous) return false;
+            v.restart = (flags&1)!=0;
+            for (std::uint64_t n=0; n<(flags>>1); ++n) v.ancestors.push_back(integer());
+            if (!ok || !validParagraph(v)) return false;
+            previous = static_cast<Position>(offset);
+            s.blocks.emplace_hint(s.blocks.end(), previous, v);
         }
     }
     if (!ok || p != in.size())
@@ -279,6 +408,11 @@ class Formatting
     {
         std::vector<Run> runs;
         std::vector<Link> links;
+        Blocks blocks;
+        // A same-paragraph edit shifts one suffix. Reference the last complete
+        // block snapshot instead of copying thousands of paragraphs per key.
+        std::optional<int> blockBase{};
+        Position boundary = 0, displacement = 0;
     };
     std::map<int, Snapshot> history;
     const Link *nextLink(Position pos) const noexcept
@@ -356,11 +490,32 @@ class Formatting
     }
     void checkpoint(int action, bool truncate = false)
     {
-        if (state.runs.empty() && state.links.empty() && history.empty())
+        if (!hasUserFormatting(state) && history.empty())
             return;
-        if (truncate)
+        if (truncate) {
             history.erase(history.upper_bound(action), history.end());
-        history[action] = {state.runs, state.links};
+            if (history.contains(action)) return;
+        }
+        history[action] = {state.runs, state.links, state.blocks};
+    }
+    void checkpointText(int action, Position pos, Position delta, bool changedLines)
+    {
+        if (changedLines || state.blocks.empty() || history.empty() || history.rbegin()->first>=action) {
+            checkpoint(action);
+            return;
+        }
+        const auto &[key, previous] = *history.rbegin();
+        const auto next=state.blocks.upper_bound(pos);
+        const Position boundary=next==state.blocks.begin() ? -1 : std::prev(next)->first;
+        if (previous.blockBase && previous.boundary!=boundary) {
+            checkpoint(action);
+            return;
+        }
+        Snapshot snap{state.runs,state.links,{}};
+        snap.blockBase=previous.blockBase.value_or(key);
+        snap.boundary=boundary;
+        snap.displacement=previous.displacement+delta;
+        history.emplace(action,std::move(snap));
     }
     void restoreHistory(int action)
     {
@@ -371,12 +526,21 @@ class Formatting
         {
             state.runs.clear();
             state.links.clear();
+            state.blocks.clear();
         }
         else
         {
             --i;
             state.runs = i->second.runs;
             state.links = i->second.links;
+            const auto &snapshot=i->second;
+            if (!snapshot.blockBase) state.blocks=snapshot.blocks;
+            else {
+                state.blocks.clear();
+                const auto &base=history.at(*snapshot.blockBase).blocks;
+                for (const auto &[pos,style] : base)
+                    state.blocks.emplace_hint(state.blocks.end(),pos+(pos>snapshot.boundary ? snapshot.displacement : 0),style);
+            }
         }
         ++revision;
     }
@@ -410,12 +574,23 @@ class Formatting
         auto old = state.runs;
         state.runs = std::move(next);
         normalize();
-        return old != state.runs;
+        if (old == state.runs) { --revision; return false; }
+        return true;
     }
     void insert(Position pos, Position count)
     {
         if (count <= 0)
             return;
+        if (state.blocks.upper_bound(pos) != state.blocks.end()) {
+            for (auto it = state.blocks.end(); it != state.blocks.begin();) {
+                --it;
+                if (it->first <= pos) break;
+                auto node = state.blocks.extract(it++);
+                node.key() += count;
+                it = state.blocks.insert(std::move(node)).position;
+            }
+            ++revision;
+        }
         // Characters typed at either boundary remain outside the link.
         for (auto &link : state.links)
         {
@@ -450,6 +625,16 @@ class Formatting
     {
         if (count <= 0)
             return;
+        if (state.blocks.upper_bound(pos) != state.blocks.end()) {
+            state.blocks.erase(state.blocks.upper_bound(pos), state.blocks.upper_bound(pos + count));
+            auto it = state.blocks.upper_bound(pos + count);
+            while (it != state.blocks.end()) {
+                auto node = state.blocks.extract(it++);
+                node.key() -= count;
+                state.blocks.insert(std::move(node));
+            }
+            ++revision;
+        }
         auto afterDeletion = [pos, count](Position endpoint) {
             return endpoint - std::clamp(endpoint - pos, Position{0}, count);
         };
@@ -495,7 +680,7 @@ class Formatting
                 points.push_back(r.end);
         }
         for (auto p : points)
-            for (unsigned bit = 1; bit <= Highlight; bit <<= 1)
+            for (unsigned bit = 1; bit <= All; bit <<= 1)
             {
                 Format a, b;
                 a.merge(q.value, bit);
@@ -507,3 +692,5 @@ class Formatting
     }
 };
 } // namespace NoteQu
+
+#include "NoteQuBlocks.h"

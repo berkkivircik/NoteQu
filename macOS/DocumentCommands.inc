@@ -51,26 +51,29 @@
 - (void)fileCommand:(id)sender {
     NXDocument *doc=self.current;NSInteger action=[sender tag];NSError *error=nil;
     if(action==0){ // Save a copy without changing the current document's identity or dirty state.
-        NSSavePanel *panel=[NSSavePanel savePanel];panel.nameFieldStringValue=doc.title;if([panel runModal]!=NSModalResponseOK)return;
-        NSString *path=NXCanonicalPath(panel.URL.path);if([path isEqual:doc.path]){Alert(@"Choose a different path for the copy.");return;}
-        NSString *sidecar=[path stringByAppendingString:@".notex"];
-        if([NSFileManager.defaultManager fileExistsAtPath:sidecar]&&!NXOwnedCompanion([NSData dataWithContentsOfFile:sidecar])){Alert(@"An unrelated file occupies the formatting companion path.");return;}
-        NSData *data=NXEncodeText(doc.editor.string,doc.encoding);if(!data){Alert(@"The text cannot be represented in the selected encoding.");return;}
-        NSMutableData *encoded=[NSMutableData new];if(doc.bom){if(doc.encoding==NSUTF8StringEncoding)[encoded appendBytes:"\xef\xbb\xbf" length:3];else if(doc.encoding==NSUTF16LittleEndianStringEncoding)[encoded appendBytes:"\xff\xfe" length:2];else [encoded appendBytes:"\xfe\xff" length:2];}[encoded appendData:data];
-        if(!NXWrite(encoded,path,&error)||!NXWrite(NXCompanion(Text(doc.editor),State(doc.editor)),sidecar,&error))Alert(error.localizedDescription);return;
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        panel.nameFieldStringValue = NXSaveName(doc.title, !doc.path.length || NXNativePath(doc.path) ||
+                                                NoteQu::hasUserFormatting(State(doc.editor)));
+        if ([panel runModal] != NSModalResponseOK) return;
+        if (![self saveDocument:doc path:panel.URL.path copy:YES error:&error] && error) Alert(error.localizedDescription);
+        return;
     }
     if(!doc.path.length){Alert(@"Save this document to a file first.");return;}
     NSURL *url=[NSURL fileURLWithPath:doc.path];
     if(action==1){
         NSSavePanel *panel=[NSSavePanel savePanel];panel.nameFieldStringValue=doc.title;panel.directoryURL=url.URLByDeletingLastPathComponent;if([panel runModal]!=NSModalResponseOK)return;
-        NSString *destination=NXCanonicalPath(panel.URL.path),*oldCompanion=[doc.path stringByAppendingString:@".notex"],*newCompanion=[destination stringByAppendingString:@".notex"];
-        if([destination isEqual:doc.path])return;
-        if([NSFileManager.defaultManager fileExistsAtPath:destination]||[NSFileManager.defaultManager fileExistsAtPath:newCompanion]){Alert(@"Choose an unused filename. Rename does not replace existing documents or companions.");return;}
-        if(![self snapshot:&error]){Alert(error.localizedDescription);return;}
-        BOOL companion=[NSFileManager.defaultManager fileExistsAtPath:oldCompanion];
-        if(companion&&!NXOwnedCompanion([NSData dataWithContentsOfFile:oldCompanion])){Alert(@"The companion is not a NoteQu file. Rename was canceled.");return;}
-        if(![NSFileManager.defaultManager moveItemAtPath:doc.path toPath:destination error:&error]){Alert(error.localizedDescription);return;}
-        if(companion&&![NSFileManager.defaultManager moveItemAtPath:oldCompanion toPath:newCompanion error:&error]){NSError *rollback=nil;[NSFileManager.defaultManager moveItemAtPath:destination toPath:doc.path error:&rollback];Alert(rollback?[NSString stringWithFormat:@"Rename failed. The document is at %@; its companion is at %@.",destination,oldCompanion]:error.localizedDescription);if(rollback){doc.path=destination;doc.title=destination.lastPathComponent;}return;}
+        NSString *destination = NXCanonicalPath(panel.URL.path);
+        if ([destination isEqual:doc.path]) return;
+        if (NXNativePath(doc.path) != NXNativePath(destination) ||
+            (!NXNativePath(doc.path) && NoteQu::hasUserFormatting(State(doc.editor)))) {
+            Alert(@"Use Save As to change the file type or preserve formatting.");
+            return;
+        }
+        if (![self snapshot:&error] || ![NSFileManager.defaultManager moveItemAtPath:doc.path toPath:destination error:&error]) {
+            Alert(error.localizedDescription);
+            return;
+        }
+        doc.upgradeApproval = nil;
         doc.path=destination;doc.title=destination.lastPathComponent;[self tick:nil];
     } else if(action==2)[NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
     else if(action==3)[NSWorkspace.sharedWorkspace openURL:url];

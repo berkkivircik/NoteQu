@@ -52,11 +52,17 @@
 #include "WinTypes.h"
 #include "PlatWin.h"
 #include "SurfaceGDI.h"
+#include "NoteQuLayout.h"
 
 using namespace Scintilla;
 using namespace Scintilla::Internal;
 
-// All file hidden in unnamed namespace except for FontGDI_Allocate and SurfaceGDI_Allocate
+bool Scintilla::Internal::richHighContrast() noexcept {
+	HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
+	return ::SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+		(contrast.dwFlags & HCF_HIGHCONTRASTON);
+}
+
 namespace {
 
 constexpr Supports SupportsGDI[] = {

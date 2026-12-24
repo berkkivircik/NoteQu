@@ -26,6 +26,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Updater build failed.' }
       - name: Native build and integration tests
         run: ./PowerEditor/Test/NoteQu/build-release.ps1 -LogDirectory dist/native-tests
+      - name: Native single-file editing and recovery
+        run: |
+          python scintilla/test/notequ/exchange.py local --runner dist/native-tests/native-tests/notequ-exchange.exe --output dist/exchange
+          if ($LASTEXITCODE -ne 0) { throw 'Local document exchange failed.' }
+          python PowerEditor/Test/NoteQu/embedded_links_smoke.py 'PowerEditor/bin64/Notepad++.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded link smoke tests failed.' }
+          python PowerEditor/Test/NoteQu/rich_editing_smoke.py 'PowerEditor/bin64/Notepad++.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Rich editing smoke tests failed.' }
       - name: Function List and clean package verification
         run: |
           python PowerEditor/Test/NoteQu/smoke_release.py --output dist/function-list
@@ -48,4 +56,5 @@ jobs:
           name: windows-validation-results
           path: |
             dist/native-tests/**/*.log
+            dist/exchange/**/manifest.json
             dist/function-list/*.json

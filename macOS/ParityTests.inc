@@ -12,7 +12,14 @@ static NSData *Sample();
         Send(view,SCI_UNDO);Check([view.string isEqual:entry[0]],"Return and list prefix undo together");Send(view,SCI_REDO);Check([view.string isEqual:entry[1]],"redo list continuation");
     }
     for(NSNumber *mode in @[@(SC_EOL_CRLF),@(SC_EOL_CR)]){SetText(view,[@"1. abc" dataUsingEncoding:NSUTF8StringEncoding]);Send(view,SCI_SETEOLMODE,mode.intValue);Send(view,SCI_GOTOPOS,4);[self insertEditorNewline:view];Check([view.string isEqual:mode.intValue==SC_EOL_CR?@"1. a\r2. bc":@"1. a\r\n2. bc"],"split a list item preserves suffix and line endings");}
-    SetText(view,[@"  • one\n  • two\nkeep" dataUsingEncoding:NSUTF8StringEncoding]);Send(view,SCI_SETSEL,0,20);[self makeList:TestCommand(1)];Check([view.string hasPrefix:@"  1. one\n  2. two\n"],"convert bullets to numbers preserving indentation");[self makeList:TestCommand(1)];Check([view.string isEqual:@"  one\n  two\nkeep"],"toggle numbered list off");
+    SetText(view,[@"  • one\n  • two\nkeep" dataUsingEncoding:NSUTF8StringEncoding]);
+    Send(view,SCI_SETSEL,0,20);
+    [self makeList:TestCommand(1)];
+    Check(NoteQu::paragraphAt(State(view),0).kind==2 && [view.string isEqual:@"  • one\n  • two\nkeep"],
+          "numbering does not overwrite literal bullet prefixes");
+    [self makeList:TestCommand(1)];
+    Check(State(view).blocks.empty() && [view.string isEqual:@"  • one\n  • two\nkeep"],
+          "removing numbering preserves typed prefixes");
     SetText(view,[@"1. a\n1. b" dataUsingEncoding:NSUTF8StringEncoding]);Send(view,SCI_SETEOLMODE,SC_EOL_LF);Send(view,SCI_SETSELECTION,4,4);Send(view,SCI_ADDSELECTION,9,9);[self insertEditorNewline:view];Check([view.string isEqual:@"1. a\n2. \n1. b\n2. "]&&Send(view,SCI_GETSELECTIONS)==2,"independent list continuation at multiple carets");
     Send(view,SCI_SETREADONLY,1);NSData *before=Text(view);[self insertEditorNewline:view];[self makeList:TestCommand(0)];Check([Text(view) isEqual:before],"read-only documents reject list edits");Send(view,SCI_SETREADONLY,0);
     SetText(view,[@"a\nb\nc" dataUsingEncoding:NSUTF8StringEncoding]);Send(view,SCI_SETSEL,0,0);[self lineOperation:TestCommand(4)];Check([view.string isEqual:@"c\nb\na"],"reverse lines command");Send(view,SCI_UNDO);Check([view.string isEqual:@"a\nb\nc"],"line operation is one undo action");
@@ -90,7 +97,8 @@ static NSData *Sample();
         SetText(view, NSData.data);
         external(@"Word", @"<b>incorrect</b>");
         NSData *rtf = [@"{\\rtf1\\ansi{\\fonttbl{\\f0 Helvetica;}}{\\colortbl;\\red16\\green32\\blue48;"
-            "\\red255\\green255\\blue0;}\\f0\\fs33\\b\\i\\ul\\strike\\cf1\\highlight2 Word}" dataUsingEncoding:NSASCIIStringEncoding];
+            "\\red255\\green255\\blue0;\\red192\\green224\\blue255;}"
+            "\\f0\\fs33\\b\\i\\ul\\strike\\cf1\\cb3\\highlight2 Word}" dataUsingEncoding:NSASCIIStringEncoding];
         [board setData:rtf forType:NSPasteboardTypeRTF];
         Send(view, SCI_PASTE);
         auto word = State(view);
@@ -99,7 +107,21 @@ static NSData *Sample();
         Check(wf.bold && wf.italic && wf.underline && wf.strike, "RTF keeps bold, italic, underline and strikethrough");
         Check(wf.size == 1650, "RTF keeps half-point sizes");
         Check(wf.fore == 0x302010, "RTF keeps text color");
-        Check(wf.back == 0xffff, "RTF keeps background color");
+        Check((wf.mask & NoteQu::Back) && wf.back == 0xffe0c0, "RTF keeps background color");
+        Check((wf.mask & NoteQu::Highlight) && wf.highlight == 0xffff, "RTF keeps highlight color");
+        for (auto field : {NoteQu::Back, NoteQu::Highlight}) {
+            NoteQu::Change reset{};
+            reset.end = Send(view, SCI_GETLENGTH);
+            reset.fields = field;
+            Send(view, NoteQu::ApplyFormat, 0, reinterpret_cast<sptr_t>(&reset));
+            NoteQu::SelectionFormat actual{};
+            actual.end = reset.end;
+            Send(view, NoteQu::GetFormat, 0, reinterpret_cast<sptr_t>(&actual));
+            Check(actual.value.mask == (wf.mask & ~field) && actual.value.fore == wf.fore &&
+                  (field == NoteQu::Back ? actual.value.highlight == wf.highlight : actual.value.back == wf.back),
+                  "Reset only the selected RTF color");
+            Send(view, SCI_UNDO);
+        }
         using NoteQu::ClipboardImport::appKitRTF;
         Check(appKitRTF(R"({\rtf1 \\highlight2 \highlight2 a\highlight0 b\bin11 \highlight4})") ==
               R"({\rtf1 \\highlight2 \cb2 a\cb0 b\bin11 \highlight4})",

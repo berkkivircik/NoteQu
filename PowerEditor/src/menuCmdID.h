@@ -663,6 +663,10 @@
     #define    IDM_DROPLIST_LIST           (IDR_DROPLIST_MENU + 1)
     #define    IDM_DROPLIST_MRU_FIRST      (IDR_DROPLIST_MENU + 20)
 
+// Keep existing shortcut IDs stable. Rich action IDs follow NoteQu::commands.
+#define IDM_NOTEQU_RICH 49800
+#define IDM_NOTEQU_PASTE_OPTIONS 49870
+#define IDM_NOTEQU_PASTE_SETTINGS 49871
 #define IDM_NOTEQU_UPDATE_SETTINGS 49950
 #define IDM_NOTEQU_MAIN_TOOLBAR 49951
 #define IDM_EDIT_NOTEQU_LINK 49952

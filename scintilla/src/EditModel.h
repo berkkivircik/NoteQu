@@ -95,7 +95,12 @@ public:
 	ModelStateShared modelState;
 
 
-    struct LineMetrics { XYPOSITION ascent = 1, descent = 1; int height = 2; };
+    struct LineMetrics {
+        XYPOSITION ascent = 1, descent = 1;
+        int height = 2, before = 0, after = 0;
+    };
+    std::map<Sci::Line, std::string> listLabels;
+    std::string_view LabelForLine(Sci::Line line) const noexcept;
     mutable std::vector<LineMetrics> richLineMetrics;
     mutable std::vector<double> richLineY;
     mutable uint64_t measuredRichRevision = uint64_t(-1);
@@ -104,8 +109,26 @@ public:
     mutable const IContractionState *measuredContraction = nullptr;
     LineMetrics baseLineMetrics;
     bool metricsAnnotations = false;
-    void InvalidateRichMetrics() noexcept { measuredRichRevision = uint64_t(-1); }
+    Sci::Line editedLine = -1;
+    void InvalidateRichMetrics() noexcept {
+        measuredRichRevision = uint64_t(-1);
+        editedLine = -1;
+    }
+    void InvalidateTextMetrics(Sci::Position position, Sci::Line linesAdded) noexcept {
+        if (linesAdded || measuredDocument != pdoc || richLineMetrics.empty() ||
+            measuredRichRevision == uint64_t(-1)) {
+            InvalidateRichMetrics();
+            return;
+        }
+        const auto line = pdoc->SciLineFromPosition(position);
+        if (editedLine != -1 && editedLine != line)
+            InvalidateRichMetrics();
+        else
+            editedLine = line;
+    }
     void UpdateRichMetrics(const ViewStyle &vs);
+    unsigned StyleIndexAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept;
+    XYPOSITION CaretTopOffset(Sci::Position position, const ViewStyle &vs) const noexcept;
     const Style &StyleAtCaret(Sci::Position position, const ViewStyle &vs) const noexcept;
     void EnsureRichLineY() const;
     LineMetrics MetricsForLine(Sci::Line line) const noexcept;
@@ -122,6 +145,7 @@ public:
 	EditModel &operator=(EditModel &&) = delete;
 	virtual ~EditModel();
 	virtual Sci::Line TopLineOfMain() const noexcept = 0;
+	virtual Point ClientSize() const = 0;
 	virtual Point GetVisibleOriginInMain() const = 0;
 	virtual Sci::Line LinesOnScreen() const = 0;
 	bool BidirectionalEnabled() const noexcept;

@@ -790,8 +790,10 @@ static NSCursor *cursorFromEnum(Window::Cursor cursor) {
 	if ((rc.origin.y > 0) && (NSMaxY(rc) < contentRect.size.height)) {
 		// Only snap for positions inside the document - allow outside
 		// for overshoot.
-		long lineHeight = mOwner.backend->WndProc(Message::TextHeight, 0, 0);
-		rc.origin.y = std::round(rc.origin.y / lineHeight) * lineHeight;
+		const auto row = mOwner.backend->DisplayLineFromY(rc.origin.y);
+		const auto top = mOwner.backend->DisplayY(row);
+		const auto bottom = mOwner.backend->DisplayY(row + 1);
+		rc.origin.y = rc.origin.y - top < bottom - rc.origin.y ? top : bottom;
 	}
 	// Snap to whole points - on retina displays this avoids visual debris
 	// when scrolling horizontally.
