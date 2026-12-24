@@ -95,8 +95,17 @@ static NSData *Sample();
         auto word = State(view);
         Check([view.string isEqual:@"Word"] && !word.runs.empty(), "RTF fallback after conflicting HTML");
         auto wf = word.formats[word.runs.front().style];
-        Check(wf.bold && wf.italic && wf.underline && wf.strike && wf.size == 1650 &&
-              wf.fore == 0x302010 && wf.back == 0xffff, "RTF keeps point size, colors and font traits");
+        if (wf.size != 1650 || !wf.bold || !wf.italic || !wf.underline || !wf.strike ||
+            wf.fore != 0x302010 || wf.back != 0xffff) {
+            NSAttributedString *decoded = [[NSAttributedString alloc] initWithRTF:rtf documentAttributes:nil];
+            fprintf(stderr, "RTF fixture: size=%d bold=%d italic=%d underline=%d strike=%d fore=%06x back=%06x\n%s\n",
+                    (int)wf.size, wf.bold, wf.italic, wf.underline, wf.strike, (unsigned)wf.fore, (unsigned)wf.back,
+                    decoded.description.UTF8String);
+        }
+        Check(wf.bold && wf.italic && wf.underline && wf.strike, "RTF keeps bold, italic, underline and strikethrough");
+        Check(wf.size == 1650, "RTF keeps half-point sizes");
+        Check(wf.fore == 0x302010, "RTF keeps text color");
+        Check(wf.back == 0xffff, "RTF keeps background color");
         SetText(view, NSData.data);
         external(nil, nil);
         [board setData:rtf forType:NSPasteboardTypeRTF];
