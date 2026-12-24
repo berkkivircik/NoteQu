@@ -10,11 +10,23 @@ static void CancelNextDialog(void) {
     NSMutableDictionary *theme=[NXDefaultTheme() mutableCopy];theme[@"id"]=@"test-theme";theme[@"name"]=@"Test Theme";theme[@"keyword1"]=@"FF4040";
     self.configuration=[@{@"languages":@[language],@"themes":@[theme],@"selectedTheme":@"test-theme"} mutableCopy];self.current.customLanguage=@"test-language";
     self.preferences[@"caretWidth"]=@2;
+    self.preferences[@"pasteMode"]=@3;
+    self.preferences[@"rememberPasteFields"]=@YES;
+    self.preferences[@"pasteCharacters"]=@(NoteQu::Bold);
+    self.preferences[@"pasteBlocks"]=@(NoteQu::List);
+    self.preferences[@"pasteLinks"]=@NO;
     NSError *error=nil;Check([self.menuLayout setShortcuts:@{@"/menu:Edit/showFind::0":@{@"key":@"f",@"modifiers":@(NSEventModifierFlagControl|NSEventModifierFlagOption)}} error:&error],"persist customized shortcut");
     self.sidebarVisible=NO;[self applySidebarVisibility];
     [self refreshEditorSettings];[self cloneView:TestCommand(2)];Send(self.secondaryEditor,SCI_SETZOOM,2);
 }
 - (void)verifyWorkbenchRestore {
+    const auto policy=NXPastePolicy(self.preferences);
+    if (self.preferences[@"pasteMode"]) {
+        Check(policy.mode==NoteQu::PasteMode::NoColors && policy.customFields.characters==NoteQu::Bold &&
+            policy.customFields.paragraphs==NoteQu::List && !policy.customFields.links, "restart_paste_preferences");
+    } else {
+        Check(policy.mode==NoteQu::PasteMode::Source, "legacy profile defaults to source formatting");
+    }
     Check(!self.sidebarVisible&&self.workspace.view.superview==nil,"restore hidden sidebar without reserved width");
     Check(self.secondaryVisible&&!self.editorSplit.vertical,"restore horizontal split view");
     Check(Send(self.secondaryEditor,SCI_GETDOCPOINTER)==Send(self.secondaryDocument.primaryEditor,SCI_GETDOCPOINTER),"restored clone shares the original document");
@@ -37,12 +49,16 @@ static void CancelNextDialog(void) {
     [self showPanel:TestCommand(0)];
     NXDocument *listDoc=[self newDocument:nil];SetText(listDoc.primaryEditor,[@"first\nsecond\nkeep\n" dataUsingEncoding:NSUTF8StringEncoding]);Send(listDoc.primaryEditor,SCI_SETSEL,0,13);
     [self.bulletListButton performClick:nil];
-    Check([listDoc.primaryEditor.string isEqual:@"• first\n• second\nkeep\n"],"toolbar bullet button changes only selected lines");
-    Send(listDoc.primaryEditor,SCI_UNDO);Check([listDoc.primaryEditor.string isEqual:@"first\nsecond\nkeep\n"],"toolbar bullet insertion undoes in one action");
+    auto bullets = State(listDoc.primaryEditor);
+    Check([listDoc.primaryEditor.string isEqual:@"first\nsecond\nkeep\n"] && bullets.blocks.size()==2 &&
+          NoteQu::paragraphAt(bullets,0).kind==1 && NoteQu::paragraphAt(bullets,6).kind==1,
+          "toolbar bullet button changes only selected paragraphs");
+    Send(listDoc.primaryEditor,SCI_UNDO);Check(State(listDoc.primaryEditor).blocks.empty()&&[listDoc.primaryEditor.string isEqual:@"first\nsecond\nkeep\n"],"toolbar bullet insertion undoes in one action");
     Send(listDoc.primaryEditor,SCI_SETSEL,0,13);[self.numberedListButton performClick:nil];
-    Check([listDoc.primaryEditor.string isEqual:@"1. first\n2. second\nkeep\n"],"toolbar numbered button numbers selected lines");
+    Check(NoteQu::listLabel(State(listDoc.primaryEditor),6)=="2." &&
+          [listDoc.primaryEditor.string isEqual:@"first\nsecond\nkeep\n"],"toolbar numbering keeps logical bytes");
     Send(listDoc.primaryEditor,SCI_UNDO);[self cloneView:TestCommand(1)];Send(self.secondaryEditor,SCI_SETSEL,0,5);[self.bulletListButton performClick:nil];
-    Check([listDoc.primaryEditor.string hasPrefix:@"• first"]&&self.current.editor==self.secondaryEditor,"list toolbar commands edit the focused clone");[self closeSecondary:nil];
+    Check(NoteQu::paragraphAt(State(listDoc.primaryEditor),0).kind==1&&self.current.editor==self.secondaryEditor,"list toolbar commands edit the focused clone");[self closeSecondary:nil];
     self.preferences[@"lineNumbers"]=@YES;[self refreshEditorSettings];SetText(listDoc.primaryEditor,[@"one" dataUsingEncoding:NSUTF8StringEncoding]);[self updateControls];
     auto narrow=Send(listDoc.primaryEditor,SCI_GETMARGINWIDTHN,0);Check(narrow>0&&narrow<56,"short document uses a compact line-number gutter");
     SetText(listDoc.primaryEditor,[[[@"\n" stringByPaddingToLength:1000 withString:@"\n" startingAtIndex:0] stringByAppendingString:@"last"] dataUsingEncoding:NSUTF8StringEncoding]);[self updateControls];
@@ -87,17 +103,34 @@ static void CancelNextDialog(void) {
     NSDictionary *options=@{@"query":@"café (\\d+)",@"replacement":@"note-$1",@"regex":@YES,@"matchCase":@NO,@"wholeWord":@NO,@"recursive":@YES,@"hidden":@NO,@"include":@"*.txt",@"exclude":@"skip*"};
     NSString *folder=[self.storage.directory stringByAppendingPathComponent:@"search-fixtures"],*file=[folder stringByAppendingPathComponent:@"sample.txt"];
     Check([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:&error],"create isolated search fixture directory");
-    NXDocument *saved=[self newDocument:nil];NSData *original=[@"日本語 café 12\nkeep café 34\n" dataUsingEncoding:NSUTF8StringEncoding];SetText(saved.primaryEditor,original);Bold24(saved.primaryEditor);Check([self saveDocument:saved path:file error:&error],"save formatted search fixture");
+    NXDocument *saved=[self newDocument:nil];NSData *original=[@"日本語 café 12\nkeep café 34\n" dataUsingEncoding:NSUTF8StringEncoding];SetText(saved.primaryEditor,original);Check([self saveDocument:saved path:file error:&error],"save plain search fixture");
     NSArray *results=NXSearchFiles(@[folder],options,nil,&error);Check(results.count==2&&[results[0][@"position"] unsignedIntegerValue]==10&&[results[0][@"replacement"] isEqual:@"note-12"],"file search preserves UTF-8 offsets and regex captures");
     NSString *report=[self applySearchResults:results];
     if(![report hasPrefix:@"1 documents updated"]){fprintf(stderr,"Replacement report: %s\n",report.UTF8String);for(NSString *name in [NSFileManager.defaultManager subpathsAtPath:[self.storage.directory stringByAppendingPathComponent:@"ReplaceBackups"]])if([name hasSuffix:@"report.json"])fprintf(stderr,"%s\n",[[NSString alloc]initWithContentsOfFile:[[self.storage.directory stringByAppendingPathComponent:@"ReplaceBackups"] stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:nil].UTF8String);}
     Check([report hasPrefix:@"1 documents updated"]&&[saved.primaryEditor.string containsString:@"note-34"],"previewed file replacements use normal save path");
-    NoteQu::State state;NSData *newBytes=[NSData dataWithContentsOfFile:file];Check(NXReadCompanion([NSData dataWithContentsOfFile:[file stringByAppendingString:@".notex"]],newBytes,state)&&!state.runs.empty(),"replacement updates matching formatting companion");
+    NSData *newBytes = [NSData dataWithContentsOfFile:file];
+    Check([newBytes isEqual:Text(saved.primaryEditor)] && ![NSFileManager.defaultManager fileExistsAtPath:[file stringByAppendingString:@".notex"]],
+          "plain replacement creates no formatting companion");
     NSArray *backups=[NSFileManager.defaultManager subpathsAtPath:[self.storage.directory stringByAppendingPathComponent:@"ReplaceBackups"]];BOOL foundBackup=NO;
     for(NSString *path in backups)if([path hasSuffix:@"sample.txt"]&&[[NSData dataWithContentsOfFile:[[self.storage.directory stringByAppendingPathComponent:@"ReplaceBackups"] stringByAppendingPathComponent:path]] isEqual:original])foundBackup=YES;
     Check(foundBackup,"replace-in-files retains recoverable original bytes");
-    BOOL foundMap=NO;for(NSString *path in backups)if([path hasSuffix:@"recovery.json"]){NSArray *map=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:[[self.storage.directory stringByAppendingPathComponent:@"ReplaceBackups"] stringByAppendingPathComponent:path]] options:0 error:nil];for(NSDictionary *entry in map)if([NXCanonicalPath(entry[@"path"]) isEqual:NXCanonicalPath(file)]&&[entry[@"hasCompanion"] boolValue])foundMap=YES;}
-    Check(foundMap,"replacement recovery map retains original path and companion association");
+    BOOL foundMap=NO;for(NSString *path in backups)if([path hasSuffix:@"recovery.json"]){NSArray *map=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:[[self.storage.directory stringByAppendingPathComponent:@"ReplaceBackups"] stringByAppendingPathComponent:path]] options:0 error:nil];for(NSDictionary *entry in map)if([NXCanonicalPath(entry[@"path"]) isEqual:NXCanonicalPath(file)]&&![entry[@"hasCompanion"] boolValue])foundMap=YES;}
+    Check(foundMap,"replacement recovery map retains original path and absence of formatting");
+    NSString *legacyFile = [folder stringByAppendingPathComponent:@"legacy.txt"];
+    NoteQu::State legacyState;
+    legacyState.blocks[0].align = 1;
+    NSData *legacyMetadata = NXCompanion(original, legacyState);
+    NSString *legacyPath = [legacyFile stringByAppendingString:@".notex"];
+    Check(NXWrite(original, legacyFile, &error) && NXWrite(legacyMetadata, legacyPath, &error),
+          "seed a synthetic historical formatted search result");
+    NSString *legacyReport = [self applySearchResults:NXSearchFiles(@[legacyFile], options, nil, &error)];
+    Check([legacyReport hasPrefix:@"0 documents updated"] && [[NSData dataWithContentsOfFile:legacyFile] isEqual:original] &&
+          [[NSData dataWithContentsOfFile:legacyPath] isEqual:legacyMetadata],
+          "batch replacement never silently strips legacy formatting");
+    BOOL retained = NO;
+    for (NXDocument *item in self.documents)
+        if ([item.path isEqual:legacyFile] && item.dirty && !State(item.editor).blocks.empty()) retained = YES;
+    Check(retained, "batch replacement retains the edited tab to allow a native Save As");
     NSMutableDictionary *literal=[options mutableCopy];literal[@"query"]=@"note";literal[@"regex"]=@NO;literal[@"replacement"]=@"changed";results=NXSearchFiles(@[file],literal,nil,&error);
     NSData *external=[@"external edit" dataUsingEncoding:NSUTF8StringEncoding];Check(NXWrite(external,file,&error),"simulate external change after preview");report=[self applySearchResults:results];Check([report hasPrefix:@"0 documents updated"]&&[[NSData dataWithContentsOfFile:file] isEqual:external],"replace preview refuses externally changed file");
     NSData *dirtyBefore=Text(saved.primaryEditor);Send(saved.primaryEditor,SCI_APPENDTEXT,5,reinterpret_cast<sptr_t>(" note"));

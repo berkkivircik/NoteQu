@@ -56,6 +56,36 @@ For spreadsheets, NoteQu puts tabs between cells and line breaks between rows.
 You can undo the entire paste in one step. If the clipboard contains only plain
 text, NoteQu pastes it as is.
 
+### Rich editing in the development build
+
+The new commands are under **Edit > Formatting** on Windows and **Format** on
+macOS. Select part of a paragraph to change the selected characters. Paragraph
+commands affect every paragraph the selection touches. A selection ending at
+the start of the next paragraph leaves that paragraph alone.
+
+- **Reset Formatting** can remove just the text color, background, or highlight.
+  Pick **Custom reset** for any combination. One Undo restores all selected
+  properties. **Clear all formatting** keeps the text and link addresses.
+- Set superscript, subscript, small caps, character spacing, underline style,
+  or double strikethrough. Paragraph controls include alignment, indents,
+  line spacing, and space before and after a paragraph.
+- Create bulleted, numbered, and multilevel lists. Enter continues an item.
+  Tab and Shift+Tab adjust its level. Pasting into a plain-text app includes
+  the visible markers. Literal text such as "1. Introduction" stays editable.
+
+**Settings > Paste** selects the default. **Keep Source Formatting** is the
+initial setting. **Match Destination** uses local appearance and keeps link
+addresses and list structure. **Text Only** removes live links and writes list
+markers as text. **Paste Without Colors** drops text color, background, and
+highlight. **Paste Special** lets you pick individual properties.
+
+Use **Paste Options** beside a recent rich paste to change that insertion.
+Escape dismisses it. Copy publishes HTML, RTF, plain text, and NoteQu data
+when supported. The receiving application chooses a format and may substitute
+fonts or ignore unsupported styles. Spreadsheet transfers carry cell text and
+supported styles. Formulas, images, and spreadsheet layout are outside this
+feature.
+
 ### Windows portable features
 
 The Windows portable edition includes a redesigned toolbar and the following editing features. See the [macOS guide](macOS/README.md) for native workflows and settings.
@@ -73,10 +103,19 @@ The Windows portable edition includes a redesigned toolbar and the following edi
 - Use English, Turkish, or Spanish interface translations; syntax highlighting
   support is independent of the interface language.
 
-Save linked documents as `.notequ` to keep their text, formatting, and link targets in a single file.
-When you add a link to a plain-text file, Save As suggests a new `.notequ` file.
-Ordinary text documents keep their formatting in `.notex` companion files. Previous portable-release companions and menu settings are migrated without
-resetting document formatting or menu preferences.
+### Single-file documents in the development build
+
+New notes default to a single `.notequ` file. If you format a plain-text or
+code file, Save As suggests a native file with the same base name. The source
+stays intact. A plain-text export leaves the native document open.
+
+NoteQu can read older documents and matching legacy formatting companions.
+It leaves existing companions untouched and creates no new formatting file.
+An older native document keeps its version while its features fit. Its first
+incompatible save asks for approval before updating the same file. Cancel
+leaves the disk copy and open edits intact. Older releases may be unable to
+open the updated file.
+
 The Windows package uses GDI rendering and ships with the NoteQu updater. The upstream Notepad++ updater and optional third-party plugins are excluded from the clean package.
 
 ## Source and build
@@ -120,9 +159,8 @@ Keep the same installation path. Preserve `config.xml`, `session.xml*`, `backup/
 `.notex` companions, menu settings, user shortcuts, translations, and customized
 syntax/theme files. Replace application files without deleting the profile.
 The fresh-install ZIP contains default configuration; do not overwrite a user's
-configuration with those defaults. Earlier companion filenames are accepted
-and migrated when the corresponding document is loaded. A current companion is
-preferred when both versions exist; conflicting files are never overwritten.
+configuration with those defaults. Keep any legacy companions with their original
+files until you have checked your saved native documents.
 
 If an existing Windows shortcut still shows the old name, rename it to `NoteQu`
 and confirm that it points to the current `NoteQu.exe`.

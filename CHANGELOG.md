@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Added individual and custom formatting resets, advanced character styles,
+  paragraph controls, and editable multilevel lists to both native editors.
+- Added five paste modes and temporary options for changing a recent paste.
+  Copy can also publish HTML, RTF, and plain text with visible list markers.
+- Added a shared single-file document format for Windows and macOS. Existing
+  native notes prompt before the first incompatible in-place save. Formatted
+  plain files suggest a native copy, keeping the original intact.
+- Extended native regression tests and cross-platform document exchange checks.
+  The macOS runtime and cross-platform results require Apple Silicon runners.
+
 ## 1.7.8
 
 - Paste now preserves formatting on both Windows and macOS. Use **Ctrl+V** on

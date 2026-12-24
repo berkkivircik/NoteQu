@@ -1,0 +1,152 @@
+# Copyright (C) 2026 Berk Kivircik. SPDX-License-Identifier: GPL-3.0-only
+"""Native rich editing, first incompatible save and isolated preference tests."""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+from contextlib import contextmanager
+
+from embedded_links_smoke import (SAVE, field_text, fixture_editor, modal, press, set_text,
+                                  u, wait_until, wait_window)
+from windows_parity import find_child
+from windows_driver import menus
+
+TEXT = b"Project guide"
+HAS_FORMATTING, SELECT, UNDO = 51016, 2160, 2176
+SETTINGS, MODE = 49871, 61142
+
+
+def legacy():
+    # The historical metadata token is part of the released binary format.
+    metadata = b"NOTEX01\0" + struct.pack("<9Q", 1, 0, 0, 0, 1300, 0, 0, 0, 0)
+    payload = b"NOTEQUD1" + struct.pack("<II", len(TEXT), len(metadata)) + TEXT + metadata
+    return payload + hashlib.sha256(payload).digest()
+
+
+def checked(path, version):
+    data = path.read_bytes()
+    assert data[:8] == version and data[16:16 + len(TEXT)] == TEXT
+    assert data[-32:] == hashlib.sha256(data[:-32]).digest()
+    return data
+
+
+@contextmanager
+def running(executable, path):
+    proc = subprocess.Popen([str(executable), "-multiInst", "-nosession", "-noPlugin", str(path)],
+                            cwd=executable.parent)
+    try:
+        pid, main = wait_window(executable)
+        assert pid == proc.pid
+        editor = fixture_editor(main)
+        yield proc, main, editor, menus(main)
+        u.PostMessageW(main, 0x10, 0, 0)
+        assert proc.wait(12) == 0
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(10)
+
+
+def dialog(proc, control):
+    return wait_until(lambda: modal(proc, lambda w: u.GetDlgItem(w, control)), f"dialog {control}")
+
+
+def save_as(proc, main, target):
+    press(main, SAVE)
+    def edit(w):
+        return find_child(w, "Edit", lambda f: field_text(f) in (target.stem, target.name))
+    save = wait_until(lambda: modal(proc, edit), "suggest original stem in Save As")
+    set_text(edit(save), str(target))
+    press(save, 1)
+    wait_until(lambda: target.exists() and not u.IsWindow(save), "save new native note")
+
+
+def edit_legacy(app, docs):
+    note = docs / "old.notequ"
+    original = legacy()
+    note.write_bytes(original)
+    with running(app, note) as (proc, main, editor, items):
+        assert items["Superscript"] == 49800 and items["Paste Options"] == 49870
+        assert items["Custom reset…"] != items["Clear all formatting"]
+        u.SendMessageW(editor, SELECT, 0, 7)
+        u.SendMessageW(main, 0x111, items["Superscript"], 0)
+        assert u.SendMessageW(editor, HAS_FORMATTING, 0, 0)
+        u.SendMessageW(editor, UNDO, 0, 0)
+        assert not u.SendMessageW(editor, HAS_FORMATTING, 0, 0)
+        u.SendMessageW(main, 0x111, items["Center"], 0)
+        assert u.SendMessageW(editor, HAS_FORMATTING, 0, 0)
+        press(main, SAVE)
+        ask = dialog(proc, 6)
+        assert "Update NoteQu" in field_text(ask), field_text(ask)
+        press(ask, 7)
+        wait_until(lambda: not u.IsWindow(ask), "cancel upgrade")
+        assert note.read_bytes() == original and u.SendMessageW(editor, HAS_FORMATTING, 0, 0)
+        press(main, SAVE)
+        ask = dialog(proc, 6)
+        press(ask, 6)
+        wait_until(lambda: note.read_bytes().startswith(b"NOTEQUD2"), "upgrade in place")
+        first = checked(note, b"NOTEQUD2")
+        press(main, items["Align right"])
+        press(main, SAVE)
+        wait_until(lambda: note.read_bytes() != first, "repeat save without warning")
+        saved = checked(note, b"NOTEQUD2")
+        assert set(docs.iterdir()) == {note}
+        press(main, SETTINGS)
+        settings = dialog(proc, MODE)
+        assert u.SendMessageW(u.GetDlgItem(settings, MODE), 0x14E, 3, 0) == 3
+        press(settings, 1)
+        wait_until(lambda: not u.IsWindow(settings), "save paste preferences")
+    with running(app, note) as (proc, main, editor, items):
+        assert u.SendMessageW(editor, HAS_FORMATTING, 0, 0)
+        press(main, SETTINGS)
+        settings = dialog(proc, MODE)
+        assert u.SendMessageW(u.GetDlgItem(settings, MODE), 0x147, 0, 0) == 3
+        press(settings, 2)
+        wait_until(lambda: not u.IsWindow(settings), "close paste preferences")
+        press(main, items["Clear all formatting"])
+        press(main, SAVE)
+        wait_until(lambda: note.read_bytes() != saved, "no upgrade prompt after reopening")
+        checked(note, b"NOTEQUD2")
+        assert not u.SendMessageW(editor, HAS_FORMATTING, 0, 0)
+    assert set(docs.iterdir()) == {note}
+    print("PASS upgrade cancel, same-path approval, repeated save, reopen, settings and reset")
+
+
+def plain(app, docs):
+    source = docs / "guide.txt"
+    source.write_bytes(b"\xef\xbb\xbf" + TEXT)
+    target = source.with_suffix(".notequ")
+    companion = Path(str(source) + ".notex")
+    companion.write_bytes(b"unrelated legacy data")
+    inventory = {item: item.read_bytes() for item in docs.iterdir()}
+    with running(app, source) as (proc, main, editor, items):
+        press(main, items["Center"])
+        wait_until(lambda: u.SendMessageW(editor, HAS_FORMATTING, 0, 0), "paragraph-only edit")
+        save_as(proc, main, target)
+        checked(target, b"NOTEQUD2")
+    assert {item: item.read_bytes() for item in docs.iterdir() if item != target} == inventory
+    print("PASS paragraph-only native suggestion, original and unrelated companion unchanged")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="notequ-rich-test-") as temp:
+        root = Path(temp)
+        docs = root / "notes"
+        docs.mkdir()
+        app = root / "NoteQu.exe"
+        shutil.copy2(args.binary, app)
+        (root / "doLocalConf.xml").touch()
+        for name in ("langs.model.xml", "stylers.model.xml"):
+            shutil.copy2(Path(__file__).resolve().parents[2] / "src" / name, root / name)
+        edit_legacy(app, docs)
+        plain(app, docs)
+
+
+if __name__ == "__main__":
+    main()

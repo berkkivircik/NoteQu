@@ -186,6 +186,8 @@ def fresh(package, work):
     exe = root / "NoteQu.exe"
     process, hwnd = launch(exe)
     try:
+        assert command_label(hwnd, 49800) == "Superscript"
+        assert command_label(hwnd, 49870) == "Paste Options"
         assert command_label(hwnd, ABOUT) == "About NoteQu"
         assert command_label(hwnd, HOME) == "NoteQu Home"
         verify_order(hwnd, False)
@@ -238,6 +240,8 @@ def locale(package, work, language, about, home, dialog_name):
     exe = root / "NoteQu.exe"
     process, hwnd = launch(exe)
     try:
+        assert command_label(hwnd, 49800) == ("Üst simge" if language == "turkish" else "Superíndice")
+        assert command_label(hwnd, 49870) == ("Yapıştırma Seçenekleri" if language == "turkish" else "Opciones de pegado")
         assert command_label(hwnd, ABOUT) == about
         assert command_label(hwnd, HOME) == home
         verify_order(hwnd, False, open_hidden=True)

@@ -12,7 +12,14 @@ static NSData *Sample();
         Send(view,SCI_UNDO);Check([view.string isEqual:entry[0]],"Return and list prefix undo together");Send(view,SCI_REDO);Check([view.string isEqual:entry[1]],"redo list continuation");
     }
     for(NSNumber *mode in @[@(SC_EOL_CRLF),@(SC_EOL_CR)]){SetText(view,[@"1. abc" dataUsingEncoding:NSUTF8StringEncoding]);Send(view,SCI_SETEOLMODE,mode.intValue);Send(view,SCI_GOTOPOS,4);[self insertEditorNewline:view];Check([view.string isEqual:mode.intValue==SC_EOL_CR?@"1. a\r2. bc":@"1. a\r\n2. bc"],"split a list item preserves suffix and line endings");}
-    SetText(view,[@"  • one\n  • two\nkeep" dataUsingEncoding:NSUTF8StringEncoding]);Send(view,SCI_SETSEL,0,20);[self makeList:TestCommand(1)];Check([view.string hasPrefix:@"  1. one\n  2. two\n"],"convert bullets to numbers preserving indentation");[self makeList:TestCommand(1)];Check([view.string isEqual:@"  one\n  two\nkeep"],"toggle numbered list off");
+    SetText(view,[@"  • one\n  • two\nkeep" dataUsingEncoding:NSUTF8StringEncoding]);
+    Send(view,SCI_SETSEL,0,20);
+    [self makeList:TestCommand(1)];
+    Check(NoteQu::paragraphAt(State(view),0).kind==2 && [view.string isEqual:@"  • one\n  • two\nkeep"],
+          "numbering does not overwrite literal bullet prefixes");
+    [self makeList:TestCommand(1)];
+    Check(State(view).blocks.empty() && [view.string isEqual:@"  • one\n  • two\nkeep"],
+          "removing numbering preserves typed prefixes");
     SetText(view,[@"1. a\n1. b" dataUsingEncoding:NSUTF8StringEncoding]);Send(view,SCI_SETEOLMODE,SC_EOL_LF);Send(view,SCI_SETSELECTION,4,4);Send(view,SCI_ADDSELECTION,9,9);[self insertEditorNewline:view];Check([view.string isEqual:@"1. a\n2. \n1. b\n2. "]&&Send(view,SCI_GETSELECTIONS)==2,"independent list continuation at multiple carets");
     Send(view,SCI_SETREADONLY,1);NSData *before=Text(view);[self insertEditorNewline:view];[self makeList:TestCommand(0)];Check([Text(view) isEqual:before],"read-only documents reject list edits");Send(view,SCI_SETREADONLY,0);
     SetText(view,[@"a\nb\nc" dataUsingEncoding:NSUTF8StringEncoding]);Send(view,SCI_SETSEL,0,0);[self lineOperation:TestCommand(4)];Check([view.string isEqual:@"c\nb\na"],"reverse lines command");Send(view,SCI_UNDO);Check([view.string isEqual:@"a\nb\nc"],"line operation is one undo action");
