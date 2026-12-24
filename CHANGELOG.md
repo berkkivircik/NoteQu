@@ -2,15 +2,56 @@
 
 ## 1.7.9
 
-- Added individual and custom formatting resets, advanced character styles,
-  paragraph controls, and editable multilevel lists to both native editors.
-- Added five paste modes and temporary options for changing a recent paste.
-  Copy can also publish HTML, RTF, and plain text with visible list markers.
-- Added a shared single-file document format for Windows and macOS. Existing
-  native notes prompt before the first incompatible in-place save. Formatted
-  plain files suggest a native copy, keeping the original intact.
-- Extended native regression tests and cross-platform document exchange checks.
-  Verified round trips between Windows and both macOS 15 and macOS 26.
+### Formatting on Windows and macOS
+
+- Added individual resets for text color, background color, and highlight.
+  For example, you can now remove a pasted background without changing the
+  text color, bold words, or links. Other character, paragraph, and list
+  properties can also be reset individually.
+- Added **All colors**, **Font and size**, **Paragraph formatting**, and
+  **Custom reset**. Undo restores all properties changed by one reset.
+  **Clear all formatting** keeps link destinations.
+- Added superscript, subscript, small caps, character spacing, double
+  strikethrough, and single, double, dotted, dashed, and wavy underlines.
+- Added left, centered, right, and justified alignment, left and right indents,
+  first-line and hanging indents, line spacing, and space before and after paragraphs.
+- Added editable multilevel lists, letter and Roman numeral styles, and controls
+  to restart or continue numbering. **Tab** and **Shift+Tab** change list levels.
+- Made these commands available through the formatting toolbar, context menu,
+  and **Edit > Formatting** on Windows or **Format** on macOS. Assign shortcuts
+  in the Windows Shortcut Mapper or the macOS Shortcut Editor.
+
+### Copy and paste
+
+- Added five modes for **Ctrl+V** on Windows and **Command+V** on macOS.
+  **Keep Source Formatting** is the default. **Match Destination** adopts local
+  styling while keeping links and list structure. **Text Only** turns list
+  markers into text. **Paste Without Colors** drops all three color properties.
+  **Paste Special** lets you choose individual properties.
+- Added temporary **Paste Options** to change a recent paste in place. Paste
+  settings can remember a default mode and custom Paste Special choices.
+- Preserved the surrounding paragraph layout when pasting a phrase. Complete
+  paragraphs can retain source alignment, indents, spacing, and list levels.
+- Added HTML and RTF output alongside native NoteQu data and plain text.
+  Plain-text copies and exports retain visible list markers and indentation.
+
+### Windows and macOS document compatibility
+
+- Made `.notequ` the default for new notes on both platforms. A single file
+  carries Unicode text, character styles, paragraph settings, nested lists,
+  and link labels and destinations. No additional formatting file is created.
+- Added a native save suggestion for formatted plain-text and source files.
+  Saving the suggested copy preserves the original. Matching legacy formatting
+  companions remain readable and unchanged.
+- Added a confirmation before the first save that requires upgrading an older
+  native note. Approval updates the same file. Cancel preserves the saved file
+  and the current edits. Earlier versions may be unable to read upgraded notes.
+- Verified Windows ↔ macOS 15 and Windows ↔ macOS 26 round trips. Tests edited
+  a nested list, checked renumbering, exercised undo and redo, and compared
+  text, styles, links, and file bytes after saving and reopening on the original platform.
+- Verified the in-app upgrade from 1.7.8 to 1.7.9 on Windows, macOS 15, and
+  macOS 26 using the published packages. The tests restored unsaved sessions
+  and preserved custom settings.
 
 ## 1.7.8
 

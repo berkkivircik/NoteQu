@@ -3,11 +3,11 @@
 The native macOS edition uses AppKit, Cocoa Scintilla, the shared NoteQu formatting
 engine, and Lexilla. It does not use Wine, Rosetta, Electron, or a web view.
 
-In NoteQu 1.7.9, **Command+V** preserves text formatting when you paste from
-other apps. The editor also includes automatic lists, left-aligned wrapping tabs,
-a compact preferences window, and native equivalents for the Windows edition's
-editing and workbench commands. See FEATURE_PARITY.md and WINDOWS_COMMANDS.csv
-for the comparison, platform substitutions, and verification boundaries.
+In **NoteQu 1.7.9**, you can paste from Word with **Command+V**, clear just
+the background, and [continue editing on Windows](#sharing-documents-with-windows)
+with a single `.notequ` file. The editor also includes automatic lists,
+wrapping tabs, and a compact preferences window. See [feature parity](FEATURE_PARITY.md)
+and the [command comparison](WINDOWS_COMMANDS.csv) for platform differences.
 
 ## Install
 
@@ -20,58 +20,133 @@ Do not disable Gatekeeper globally.
 
 ## Paste with formatting
 
-Copy text from a website, Word, or Excel. In NoteQu, press **Command+V** or
-choose **Edit > Paste**. When the source app puts HTML or Rich Text Format (RTF)
-on the clipboard, NoteQu can preserve the following formatting and links.
+Copy a passage from Word, a browser, Excel, or another NoteQu window. Press
+**Command+V** or choose **Edit > Paste**. NoteQu 1.7.9 uses **Keep Source
+Formatting** by default. Press **Command+Z** once to undo the text and its
+formatting together.
 
-- Font family and size, including mixed fonts and sizes within a selection
-- Text colors, background colors, and highlights
-- Bold, italic, underline, and strikethrough
-- HTTP and HTTPS links, including the displayed text and destination
+### Choose what to keep
 
-When you paste from Excel, NoteQu keeps supported text formatting and separates
-cells with tabs and rows with line breaks. Cell borders, images, and page layout
-are omitted. Press **Command+Z** once to undo the text and formatting together.
+Use **Edit > Paste As** for a single paste. If you already pasted, open
+**Paste Options** next to the insertion or choose **Edit > Paste Options**
+while it is available. Changing the mode updates the recent paste in place.
+Press **Esc** to dismiss the menu.
 
-NoteQu pastes plain text when the source provides no formatting, when the
-formatting does not match the copied text, or when you paste at multiple cursors.
+| Choose | Example |
+| --- | --- |
+| **Keep Source Formatting** | Bring in a heading with its font, size, emphasis, and colors. A complete paragraph can retain its alignment and spacing. |
+| **Match Destination** | Fit copied text into your note's font, colors, and paragraph layout while keeping links and list structure. |
+| **Text Only** | Turn a numbered outline into plain text with visible numbers and indentation. Link labels remain as text. |
+| **Paste Without Colors** | Remove the source text color, background, and highlight together while keeping supported styles such as bold and italic. |
+| **Paste Special** | Pick the character styles, paragraph properties, list structure, and links to retain. |
 
-### Rich editing in NoteQu 1.7.9
+Choose **NoteQu > Settings > Paste** to set the default for **Command+V**.
+Enable **Remember Paste Special choices** to reuse your selection of properties.
 
-Use **Command+V** to paste. **Settings > Paste** offers Keep Source Formatting,
-Match Destination, Text Only, Paste Without Colors, and Paste Special. The
-temporary Paste Options menu can change a recent rich insertion. Escape
-dismisses the menu. Copy offers supported styles to other apps through HTML
-and RTF along with plain text and a NoteQu representation.
+Pasting a phrase into a sentence preserves the destination paragraph's layout.
+If a selection spans paragraphs, complete paragraphs can keep their own layout
+while the parts joined to existing text follow the surrounding paragraphs.
 
-Use **Format** to edit superscript, subscript, small caps, character spacing,
-underline styles, strikethrough, paragraph alignment, indents, spacing, and
-lists. Reset text color, background, or highlight individually. Custom reset
-applies multiple choices in one undo step. Clear all formatting keeps link
-addresses. Remove a link separately to retain its displayed text.
+### Copy between apps
+
+NoteQu exchanges supported styles through HTML and Rich Text Format (RTF).
+It also offers plain text and a native representation when copying. A receiving
+app chooses which format to use. A plain-text editor gets visible list markers
+and indentation. Use a [native document](#sharing-documents-with-windows) to
+move the complete note to another computer.
+
+- Web and Word selections can include mixed fonts and sizes, text and background
+  colors, highlights, bold, italic, underline, strikethrough, and HTTP or HTTPS links.
+- Excel cells paste as text with tabs between columns and line breaks between
+  rows. Supported cell text styles transfer. Formulas, images, and borders do not.
+- NoteQu falls back to plain text when no supported formatting matches the copied
+  text or when you paste at multiple cursors.
+
+## Rich editing in NoteQu 1.7.9
+
+Select text and open **Format**. The formatting toolbar and the editor's
+context menu also provide formatting commands. Assign shortcuts in
+**NoteQu > Shortcut Editor**.
+
+### Remove just a background color
+
+1. Select the pasted text, including any bold or highlighted words you want to keep.
+2. Choose **Format > Reset Formatting > Background color**. The text color,
+   highlight, emphasis, and links remain intact.
+3. To remove only the foreground color or only the highlight instead, choose
+   **Text color** or **Highlight** in the same menu. **Command+Z** undoes a reset.
+
+For several properties, choose **All colors**, **Font and size**,
+**Paragraph formatting**, or **Custom reset**. A custom reset is one undoable change.
+**Clear all formatting** leaves link labels and destinations intact. Use
+**Format > Add or Edit Link** to change the destination or
+**Format > Remove Link** to keep only the label.
+
+### Format characters, paragraphs, and lists
+
+- **Format > Character** offers superscript, subscript, small caps, character
+  spacing, single or double strikethrough, and single, double, dotted, dashed,
+  or wavy underlines.
+- **Format > Paragraph** controls alignment (left, center, right, or justified),
+  left and right indents, first-line and hanging indents, line spacing, and
+  space before and after a paragraph. Ending a selection at the start of the
+  next paragraph leaves it unchanged.
+- **Format > Lists** creates bullets, numbers, and multilevel outlines. Choose
+  letters or Roman numerals, restart numbering at a chosen value, or continue
+  a sequence. Press **Return** for the next item. **Tab** and **Shift+Tab**
+  change the level of a structured list item.
+
+## Sharing documents with Windows
+
+Use NoteQu 1.7.9 on both computers. New notes default to a single `.notequ`
+file. A native note includes Unicode text, character styles, paragraph
+settings, list levels and numbering, and web link labels and destinations.
+
+1. On the Mac, save a note containing a numbered outline and a link.
+2. Transfer only the `.notequ` file. Open it in NoteQu on Windows and add
+   a nested item. Save the file and send the updated copy back to the Mac.
+3. Reopen it on the Mac. The new item belongs to the list, the following
+   items have updated numbers, and the link retains its destination.
+
+You can start on Windows and follow the same steps in reverse. Release tests
+verified both directions on macOS 15 and macOS 26, including undo, redo,
+repeated saves, and a comparison of the returned document bytes. Font
+substitution may change wrapping if a font is missing on either computer.
+
+### Saving older or plain-text files
+
+- When you format a plain-text or source file, NoteQu suggests a `.notequ`
+  copy with the same base name. Saving that copy preserves the original.
+- NoteQu reads matching legacy formatting companions and leaves them in place.
+  A native note needs no companion. Keep older companions with their original
+  files until you have checked the saved native copy.
+- An older native note keeps its format while it can represent your edits.
+  The first incompatible save asks before upgrading the same file. Cancel
+  leaves both the saved file and your open edits intact. Older versions may
+  be unable to open a file after the upgrade.
+- **Export Plain Text** keeps the native note open. The exported text includes
+  visible list markers and indentation. It omits rich styles and link targets.
+
+The document travels independently of the app profile. Tabs, preferences,
+shortcuts, and Windows session paths stay on their original computer.
 
 ## Documents and updates
 
-Session snapshots, including unsaved text, formatting, cursor positions, bookmarks,
-project trees, menu layouts, and preferences,
-are stored outside the application. The default is `~/Library/Application Support/NoteQu`. When upgrading, the app opens the existing `~/Library/Application Support/NoteX` folder if no NoteQu profile exists.
-Quit NoteQu normally before replacing NoteQu.app. Keep the Application Support
-folder. Replacing the application does not replace your session.
-Split layout, independent view positions, shortcut assignments, custom languages,
-and themes are also stored in the session folder, outside NoteQu.app.
+Choose **NoteQu > Check for Updates** to update an existing installation.
+The in-app upgrade from 1.7.8 to 1.7.9 passed on macOS 15 and macOS 26.
+Tests restored unsaved text and formatting and preserved preferences and saved documents.
 
-Command-Q and closing the window preserve open tabs. Explicitly closing a tab
-asks whether to save or discard unsaved changes. Snapshots run while you edit;
-an abrupt power failure can still lose edits since the last completed snapshot.
+For a manual update, quit NoteQu normally and replace NoteQu.app. Keep the
+Application Support folder. NoteQu stores your profile outside the app in
+`~/Library/Application Support/NoteQu` and can reuse an earlier profile if
+the new folder does not exist. Session snapshots include unsaved text, formatting,
+cursor positions, and bookmarks. The profile also stores project trees, split
+layouts, view positions, menu layouts, shortcuts, custom languages, themes, and preferences.
+
+**Command+Q** and closing the window preserve open tabs. Explicitly closing a tab
+asks whether to save or discard unsaved changes. Snapshots run while you edit.
+An abrupt power failure can still lose edits since the last completed snapshot.
 Save important work to a document and maintain backups.
-
-NoteQu saves new notes in a single `.notequ` file shared with
-Windows. Formatting a plain file brings up a native save suggestion that
-preserves the source. NoteQu reads matching legacy companions and leaves them
-in place. A version upgrade requires confirmation on the first incompatible
-save and updates the same native file. Older versions may not open it.
-A missing font may be substituted by macOS.
-Windows session.xml files and absolute Windows paths are not imported.
 
 ## Build
 
@@ -213,19 +288,23 @@ of reserving a fixed-width blank area. Bookmark and folding controls remain avai
 
 ## Compatibility limits
 
-Windows DLL plugins cannot run in the native application. Native settings exports
-use JSON; Windows session, shortcut, menu, macro, UDL, and theme configuration files
-are not automatically imported. Notepad++ project workspace XML and NoteQu formatting
-companions are supported as described above. Both Boost.Regex and ICU are selectable; expressions must match the selected engine.
+The [shared document format](#sharing-documents-with-windows) works on both
+platforms. Windows DLL plugins cannot run in the native macOS application.
+Native settings exports use JSON. Windows session, shortcut, menu, macro, UDL,
+and theme configuration files are not automatically imported. NoteQu can read
+Notepad++ project workspace XML and matching legacy formatting companions.
+Both Boost.Regex and ICU are selectable. Expressions must match the selected engine.
 Macro parity and Windows settings/data migration are outside this release. Existing
 native macro records remain readable for backward compatibility. New formatting controls include English, Turkish, and Spanish labels. Other parts of the interface use US English.
-Files use UTF-8, BOM-marked UTF-16, or an explicitly selected legacy encoding.
+Plain-text files use UTF-8, BOM-marked UTF-16, or an explicitly selected legacy encoding.
 Undefined bytes and unrepresentable characters are rejected rather than silently converted. The Windows release remains available separately.
 
 
 ## Lists and many open documents
 
-Return continues typed or toolbar-created `• `, `- `, `* `, and numbered `1. ` lists.
+Structured lists store their numbering and levels in the document. You can
+also type a literal prefix such as `• `, `- `, `* `, or `1. ` in plain text.
+**Return** continues these typed prefixes.
 An empty list item exits the list and retains its indentation. Splitting an item
 preserves the text after the caret. Return and the new marker undo together.
 Continuation supports LF, CRLF, CR, and independent multiple carets. Pasting or
