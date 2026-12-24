@@ -1504,7 +1504,12 @@ Al cargar, Windows se autenticará automáticamente en ese servidor, lo que podr
 		</Dialog>
 		<MessageBox>
 			<NoteQuDocumentInvalid title="Abrir documento de NoteQu" message="No se pudo leer el documento de NoteQu. Puede que esté dañado o que utilice un formato incompatible."/>
-			<NoteQuExportPlain title="Exportar texto sin formato" message="¿Guardar una copia de texto sin formato sin los enlaces insertados? El documento con enlaces seguirá abierto."/>
+			<NoteQuExportPlain title="Exportar texto sin formato" message="¿Guardar una copia sin formato ni enlaces insertados? El documento original seguirá abierto."/>
+			<NoteQuUpgrade title="Actualizar documento de NoteQu" message="Al guardar estas características se actualizará «$STR_REPLACE$». Es posible que las versiones anteriores de NoteQu ya no puedan abrirlo. ¿Actualizar y guardar?"/>
+			<NoteQuChanged title="Error al guardar" message="El archivo se modificó fuera de NoteQu. Utilice Guardar como para conservar los cambios sin sobrescribirlo."/>
+			<NoteQuAnsiConversion title="Convertir a UTF-8" message="Guardar este archivo ANSI como documento de NoteQu borra el historial de deshacer. ¿Continuar?"/>
+			<NoteQuRecoveryFailed title="Guardar" message="No se pudo hacer una copia de seguridad de los últimos cambios en «$STR_REPLACE$». ¿Guardar el documento ahora? Si elige No, se descartarán esos cambios."/>
+			<NoteQuSaveInvalid title="Error al guardar" message="El texto o el formato no es válido, o el documento supera los límites de tamaño de NoteQu. Los cambios siguen abiertos."/>
 			<!-- $INT_REPLACE$ and $STR_REPLACE$ are place holders, don't translate these place holders. -->
 			<ContextMenuXmlEditWarning title="Editar menú emergente" message="Editar &quot;contextMenu.xml&quot; le permite modificar el menú contextual emergente de Notepad++.
 Tiene que reiniciar Notepad++ para que surta efecto después de modificarlo."/>

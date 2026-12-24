@@ -164,6 +164,7 @@ void Notepad_plus::macroPlayback(Macro macro, std::vector<Document>* pDocs4EndUA
 
 void Notepad_plus::command(int id)
 {
+	if (_noteQuTools.rich.dispatch(id)) return;
 	switch (id)
 	{
 		case IDM_FILE_NEW:
@@ -666,7 +667,8 @@ void Notepad_plus::command(int id)
 						return;
 				}
 
-				_pEditView->execute(SCI_PASTE);
+				if (!_noteQuTools.rich.chooseDefaultSpecial(focusedHwnd))
+					_pEditView->execute(SCI_PASTE);
 			}
 			else
 			{

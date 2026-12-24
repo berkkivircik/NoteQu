@@ -1,6 +1,7 @@
 // Modified for NoteQu on 2026-11-18: authenticated updates and bundled-command privacy.
 // Modified for NoteQu on 2026-10-31: migrate the previous theme name without overwriting user data.
 #include "NoteQuFormat.h"
+#include "NoteQuCommands.h"
 // This file is part of Notepad++ project
 // Copyright (C)2021 Don HO <don.h@free.fr>
 
@@ -2972,6 +2973,11 @@ void NppParameters::initMenuKeys()
 		_shortcuts.emplace_back(sc, wkd.functionId, previousFuncID == wkd.functionId);
 		previousFuncID = wkd.functionId;
 	}
+	// Append to preserve existing command indices in imported profiles.
+	for (size_t index=0; index<std::size(NoteQu::commands); ++index)
+		_shortcuts.emplace_back(Shortcut("",false,false,false,0), IDM_NOTEQU_RICH+static_cast<int>(index),false);
+	for (int id : {IDM_NOTEQU_PASTE_OPTIONS, IDM_NOTEQU_PASTE_SETTINGS})
+		_shortcuts.emplace_back(Shortcut("",false,false,false,0),id,false);
 }
 
 void NppParameters::initScintillaKeys()

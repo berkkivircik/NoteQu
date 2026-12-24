@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cmath>
 #include "ListEditing.h"
+#include "NoteQuCommands.h"
 #include "NumericSort.h"
 #import "NativeEditor.h"
 #import "TabView.h"
@@ -74,6 +75,7 @@ static void Alert(NSString *message) {
 @property NSString *title;
 @property NSString *lexer;
 @property NSData *diskHash;
+@property NSData *upgradeApproval;
 @property NSStringEncoding encoding;
 @property BOOL bom;
 @property BOOL restoredDirty;
@@ -114,6 +116,10 @@ static void Alert(NSString *message) {
 @property NSComboBox *size;
 @property NSButton *bulletListButton;
 @property NSButton *numberedListButton;
+@property NSMenu *richToolbarMenu;
+@property NSButton *pasteOptionsButton;
+@property(weak) ScintillaView *pasteOwner;
+@property sptr_t pasteToken;
 @property NSTextField *findText;
 @property NSTextField *replaceText;
 @property NSStackView *findBar;
@@ -176,6 +182,7 @@ static void Alert(NSString *message) {
 - (BOOL)snapshot:(NSError **)error;
 - (BOOL)openPath:(NSString *)path error:(NSError **)error;
 - (BOOL)saveDocument:(NXDocument *)doc path:(NSString *)path error:(NSError **)error;
+- (BOOL)saveDocument:(NXDocument *)doc path:(NSString *)path copy:(BOOL)copy error:(NSError **)error;
 @end
 
 @interface NXApp (Features)
@@ -306,6 +313,22 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
 - (void)toggleMonitoring:(id)sender;
 - (void)checkMonitoredFiles;
 - (void)buildSessionMenus;
+@end
+@interface NXApp (RichCommands)
+- (void)buildRichMenus;
+- (void)richCommand:(id)sender;
+- (void)editEmbeddedLink:(id)sender;
+- (void)showRichMenu:(NSButton *)sender;
+- (void)pastePreferences:(id)sender;
+- (void)pasteMode:(id)sender;
+- (void)performPaste:(NoteQu::PastePolicy)policy choosingFields:(BOOL)choose;
+- (void)showPasteOptions:(id)sender;
+- (void)updatePasteOptions;
+- (void)dismissPasteOptions:(id)sender;
+- (void)reapplyPaste:(NSMenuItem *)sender;
+- (void)resetPasted:(NSMenuItem *)sender;
+- (BOOL)validateRichCommand:(NSMenuItem *)item;
+- (void)applyRichAction:(NoteQu::Action)action;
 @end
 @interface NXApp (ClipboardCommands)
 - (void)cut:(id)sender;
@@ -440,6 +463,7 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
     [self buildCompletionMenus];
     [self buildTransferMenus];
     [self buildUtilityMenus];[self buildExtraMenus];[self buildInstanceMenus];
+    [self buildRichMenus];
     [self item:[NSApp.mainMenu itemAtIndex:0].submenu title:@"Syntax Style Editor…" action:@selector(styleEditor:) key:@"" tag:0];
 }
 - (void)buildWindow {
@@ -475,6 +499,9 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
         if(icon){button.image=icon;button.imagePosition=NSImageOnly;}
         button.toolTip=label;[button setAccessibilityLabel:label];[button.widthAnchor constraintEqualToConstant:32].active=YES;
     }
+    NSButton *richMenu = [self button:@"Aa ▾" action:@selector(showRichMenu:) tag:0];
+    richMenu.toolTip=NXStorageLabel(@"Formatting and resets",@"Biçimlendirme ve sıfırlama",@"Formato y restablecimiento");
+    [richMenu setAccessibilityLabel:richMenu.toolTip];
     NSStackView *toolbar = [NSStackView stackViewWithViews:@[
         [self button:@"+" action:@selector(newDocument:) tag:0], self.family, self.size,
         [self button:@"B" action:@selector(toggleFormat:) tag:NoteQu::Bold],
@@ -482,9 +509,20 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
         [self button:@"U" action:@selector(toggleFormat:) tag:NoteQu::Underline],
         [self button:@"S̶" action:@selector(toggleFormat:) tag:NoteQu::Strike],
         [self button:@"Color" action:@selector(pickColor:) tag:NoteQu::Fore],
-        [self button:@"Highlight" action:@selector(pickColor:) tag:NoteQu::Highlight], self.bulletListButton, self.numberedListButton, self.language]];
+        [self button:@"Highlight" action:@selector(pickColor:) tag:NoteQu::Highlight], self.bulletListButton, self.numberedListButton, richMenu, self.language]];
     self.toolbar=toolbar;
-    toolbar.spacing = 6;
+    toolbar.spacing = 4;
+    for (NSView *view in toolbar.arrangedSubviews) {
+        if (![view isKindOfClass:NSButton.class]) continue;
+        NSButton *control=(NSButton *)view;
+        if (control.action!=@selector(pickColor:)) continue;
+        BOOL foreground=control.tag==NoteQu::Fore;
+        NSString *automatic=foreground ? NXStorageLabel(@"Automatic",@"Otomatik",@"Automático") :
+            NXStorageLabel(@"No color",@"Renk yok",@"Sin color");
+        control.menu=[NSMenu new];
+        [self item:control.menu title:automatic action:@selector(richCommand:) key:@"" tag:static_cast<NSInteger>(
+            foreground ? NoteQu::Action::ResetFore : NoteQu::Action::ResetHighlight)];
+    }
     toolbar.edgeInsets = NSEdgeInsetsMake(8, 10, 8, 10);
     self.findText = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 180, 24)];
     self.findText.delegate=self;
@@ -577,10 +615,17 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
     self.menuLayout.commit = ^BOOL(NSError **saveError) { return [weakSelf snapshot:saveError]; };
     self.editorContextMenu=[NSMenu new];
     for(NSString *title in @[@"Edit",@"Format",@"Bookmarks"]){NSMenuItem *item=[NSMenuItem new];item.title=title;item.submenu=[[NSApp.mainMenu itemWithTitle:title].submenu copy];[self.editorContextMenu addItem:item];}
-    self.contextLayout=[[NXMenuLayout alloc]initWithMenu:self.editorContextMenu settings:session[@"contextLayout"]];self.contextLayout.commit=^BOOL(NSError **saveError){return [weakSelf snapshot:saveError];};[self.contextLayout apply];
+    self.contextLayout=[[NXMenuLayout alloc]initWithMenu:self.editorContextMenu settings:session[@"contextLayout"]];self.contextLayout.commit=^BOOL(NSError **saveError){return [weakSelf snapshot:saveError];};
+    self.contextLayout.rendered = ^(NSMenu *menu) { weakSelf.editorContextMenu=menu; };
+    [self.contextLayout apply];
     [self.menuLayout apply];
     [self buildWindow];
-    self.tabKeyMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event){if(event.window==weakSelf.window&&!NSApp.modalWindow&&event.keyCode==48&&(event.modifierFlags&NSEventModifierFlagControl)){NSMenuItem *command=[NSMenuItem new];command.tag=(event.modifierFlags&NSEventModifierFlagShift)?-1:1;[weakSelf nextTab:command];return nil;}return event;}];
+    self.tabKeyMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event){
+        if(event.window==weakSelf.window&&!NSApp.modalWindow&&event.keyCode==53&&weakSelf.pasteToken){
+            [weakSelf dismissPasteOptions:nil];
+            return nil;
+        }
+        if(event.window==weakSelf.window&&!NSApp.modalWindow&&event.keyCode==48&&(event.modifierFlags&NSEventModifierFlagControl)){NSMenuItem *command=[NSMenuItem new];command.tag=(event.modifierFlags&NSEventModifierFlagShift)?-1:1;[weakSelf nextTab:command];return nil;}return event;}];
     self.window.appearance = [NSAppearance appearanceNamed:self.dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     for (NSDictionary *record in session[@"documents"]) [self restoreDocumentRecord:record];
     if (!self.documents.count) [self newDocument:nil];
@@ -714,10 +759,11 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
         if(self.syncVertical)Send(other,SCI_SETFIRSTVISIBLELINE,Send(self.current.editor,SCI_GETFIRSTVISIBLELINE));if(self.syncHorizontal)Send(other,SCI_SETXOFFSET,Send(self.current.editor,SCI_GETXOFFSET));self.syncingScroll=NO;
     }
     if(notification->nmhdr.code==SCN_MODIFIED && (notification->modificationType & (SC_MOD_INSERTTEXT|SC_MOD_DELETETEXT))){[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateUserSyntax) object:nil];[self performSelector:@selector(updateUserSyntax) withObject:nil afterDelay:0.15];}
-    if (notification->nmhdr.code == SCN_UPDATEUI) [self updateControls];
+    if (notification->nmhdr.code == SCN_UPDATEUI || notification->nmhdr.code == SCN_FOCUSIN) [self updateControls];
     [self recordNotification:notification];
 }
 - (void)updateControls {
+    [self updatePasteOptions];
     if(self.documentMap){self.documentMap.editor=self.current.editor;self.documentMap.needsDisplay=YES;}
     NXDocument *doc = self.current;
     if (!doc) return;
@@ -728,8 +774,8 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
     NoteQu::SelectionFormat query;
     query.start = Send(doc.editor, SCI_GETSELECTIONSTART); query.end = Send(doc.editor, SCI_GETSELECTIONEND);
     Send(doc.editor, NoteQu::GetFormat, 0, reinterpret_cast<sptr_t>(&query));
-    self.family.stringValue = (query.value.mask & NoteQu::Family) ? @(query.value.family.c_str()) : self.preferences[@"font"];
-    self.size.stringValue = [NSString stringWithFormat:@"%g", (query.value.mask & NoteQu::Size) ? query.value.size / 100.0 : [self.preferences[@"fontSize"] doubleValue]];
+    self.family.stringValue = (query.mixed & NoteQu::Family) ? @"—" : (query.value.mask & NoteQu::Family) ? @(query.value.family.c_str()) : self.preferences[@"font"];
+    self.size.stringValue = (query.mixed & NoteQu::Size) ? @"—" : [NSString stringWithFormat:@"%g", (query.value.mask & NoteQu::Size) ? query.value.size / 100.0 : [self.preferences[@"fontSize"] doubleValue]];
     NSDictionary *custom=[self userLanguage:doc];
     [self.language selectItemWithTitle:custom?[@"User: " stringByAppendingString:custom[@"name"]]:[doc.lexer isEqual:@"null"] ? @"Plain Text" : doc.lexer];
     self.window.title = [NSString stringWithFormat:@"%@%@ — NoteQu", doc.title, doc.dirty ? @" •" : @""];
@@ -739,6 +785,7 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
         NXEncodingName(doc.encoding), (unsigned long)doc.editor.string.length];
 }
 - (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)tabViewItem {
+    [self dismissPasteOptions:nil];
     self.secondaryFocused=NO;for(NXDocument *doc in self.documents)doc.activeEditor=nil;
     if(!self.restoring&&self.current.identifier){[self.recentTabIDs removeObject:self.current.identifier];[self.recentTabIDs insertObject:self.current.identifier atIndex:0];if(self.recentTabIDs.count>1000)[self.recentTabIDs removeLastObject];}
     [self updateControls];
@@ -796,40 +843,34 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
 - (BOOL)openPath:(NSString *)path error:(NSError **)error {
     path=NXCanonicalPath(path);
     for (NXDocument *existing in self.documents) if ([existing.path isEqual:path]) { self.secondaryFocused=NO; self.secondaryDocument.activeEditor=nil; [self activateDocument:existing]; return YES; }
-    NSData *disk = [NSData dataWithContentsOfFile:path options:0 error:error];
+    NSData *disk = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:error];
     if (!disk) return NO;
+    const BOOL native = NXNativePath(path);
+    NoteQu::RichDocument note;
+    if (native && !NXDecodeDocument(disk, note, error)) return NO;
     NSStringEncoding encoding = NSUTF8StringEncoding; BOOL bom = NO;
     NSData *content = disk;
     const auto *bytes = static_cast<const unsigned char *>(disk.bytes);
-    if (disk.length >= 3 && !memcmp(bytes, "\xef\xbb\xbf", 3)) { content = [disk subdataWithRange:NSMakeRange(3, disk.length - 3)]; bom = YES; }
+    if (native) content = [NSData dataWithBytes:note.utf8.data() length:note.utf8.size()];
+    else if (disk.length >= 3 && !memcmp(bytes, "\xef\xbb\xbf", 3)) { content = [disk subdataWithRange:NSMakeRange(3, disk.length - 3)]; bom = YES; }
     else if (disk.length >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe) { encoding = NSUTF16LittleEndianStringEncoding; bom = YES; content = [disk subdataWithRange:NSMakeRange(2, disk.length - 2)]; }
     else if (disk.length >= 2 && bytes[0] == 0xfe && bytes[1] == 0xff) { encoding = NSUTF16BigEndianStringEncoding; bom = YES; content = [disk subdataWithRange:NSMakeRange(2, disk.length - 2)]; }
-    if(self.openingEncoding&&!bom)encoding=self.openingEncoding;
+    if(!native && self.openingEncoding&&!bom)encoding=self.openingEncoding;
     NSString *string = NXDecodeEncoding(content,encoding);
-    if (!string || [string rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) {
+    if (!string || (!native && [string rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound)) {
         if (error) *error = NXError(@"This file could not be decoded as text. Use Encoding > Open with Legacy Encoding to select its encoding. It has not been modified."); return NO;
     }
     NXDocument *doc = [self newDocument:nil];
     doc.path = path; doc.title = path.lastPathComponent; doc.encoding = encoding; doc.bom = bom; doc.diskHash = NXDigest(disk);
-    SetText(doc.editor, [string dataUsingEncoding:NSUTF8StringEncoding]);
+    SetText(doc.editor, native ? content : [string dataUsingEncoding:NSUTF8StringEncoding]);
     Send(doc.editor, SCI_SETEOLMODE, [string containsString:@"\r\n"] ? SC_EOL_CRLF : [string containsString:@"\r"] && ![string containsString:@"\n"] ? SC_EOL_CR : SC_EOL_LF);
     NSDictionary *lexers = @{@"c":@"cpp", @"h":@"cpp", @"cc":@"cpp", @"cpp":@"cpp", @"hpp":@"cpp", @"m":@"cpp", @"mm":@"cpp", @"js":@"cpp", @"ts":@"cpp", @"java":@"cpp", @"py":@"python", @"json":@"json", @"xml":@"xml", @"html":@"html", @"css":@"css", @"md":@"markdown", @"sh":@"bash", @"sql":@"sql", @"yaml":@"yaml", @"yml":@"yaml", @"swift":@"swift", @"rs":@"rust"};
     doc.lexer = lexers[path.pathExtension.lowercaseString] ?: @"null";
     for(NSDictionary *language in NXLanguageCatalog())if([language[@"extensions"] containsObject:path.pathExtension.lowercaseString]){doc.builtinLanguage=language[@"id"];doc.lexer=language[@"lexer"];break;}
     doc.customLanguage=NXLanguageForPath(self.configuration,path)[@"id"] ?: @"";
     [self configureLexer:doc];
-    NSString *sidecar = [path stringByAppendingString:@".notex"];
-    if (![NSFileManager.defaultManager fileExistsAtPath:sidecar]) {
-        auto old = NoteQu::previousSidecarExtension();
-        std::string extension(old.begin(), old.end());
-        sidecar = [path stringByAppendingString:@(extension.c_str())];
-    }
-    if ([NSFileManager.defaultManager fileExistsAtPath:sidecar]) {
-        NSData *data = [NSData dataWithContentsOfFile:sidecar];
-        NoteQu::State state;
-        if (NXReadCompanion(data, Text(doc.editor), state)) Restore(doc.editor, std::move(state));
-        else Alert(@"The formatting companion does not match this document or could not be read. The text was opened without applying it; the companion was preserved.");
-    }
+    if (native || NXReadLegacyFormatting(path, Text(doc.editor), note.state))
+        Restore(doc.editor, std::move(note.state));
     Send(doc.editor, SCI_EMPTYUNDOBUFFER); Send(doc.editor, SCI_SETSAVEPOINT);
     [NSDocumentController.sharedDocumentController noteNewRecentDocumentURL:[NSURL fileURLWithPath:path]];
     [self tick:nil];
@@ -841,33 +882,116 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
     for (NSURL *url in panel.URLs) { NSError *error = nil; if (![self openPath:url.path error:&error]) Alert(error.localizedDescription); }
 }
 - (BOOL)saveDocument:(NXDocument *)doc path:(NSString *)path error:(NSError **)error {
-    path=NXCanonicalPath(path);
-    // A recovery snapshot precedes the two-file save; failures leave the tab dirty.
-    if (![self snapshot:error]) return NO;
-    if ([path isEqual:doc.path]) {
-        NSData *existing = [NSData dataWithContentsOfFile:path options:0 error:error];
-        if (!existing || ![NXDigest(existing) isEqual:doc.diskHash]) {
-            if (error) *error = NXError(@"The file changed outside NoteQu or is no longer readable. Use Save As to preserve your edits without overwriting it."); return NO;
+    return [self saveDocument:doc path:path copy:NO error:error];
+}
+- (BOOL)saveDocument:(NXDocument *)doc path:(NSString *)path copy:(BOOL)copy error:(NSError **)error {
+    path = NXCanonicalPath(path);
+    const BOOL same = [path isEqual:doc.path];
+    for (NXDocument *other in self.documents) {
+        if ([other.path isEqual:path] && (other != doc || copy)) {
+            if (error) *error = NXError(@"Choose a different filename. This file is already open in NoteQu.");
+            return NO;
         }
     }
-    NSString *companion = [path stringByAppendingString:@".notex"];
-    if ([NSFileManager.defaultManager fileExistsAtPath:companion] && !NXOwnedCompanion([NSData dataWithContentsOfFile:companion])) {
-        if (error) *error = NXError(@"An unrelated file occupies the .notex companion path. Neither file was overwritten. Choose another filename."); return NO;
+    if (![self snapshot:error]) return NO;
+    NSData *expected = NSData.data;
+    const auto fileIdentity = [&]() -> NSArray * {
+        NSDictionary *a = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+        return a[NSFileSystemNumber] && a[NSFileSystemFileNumber] ? @[a[NSFileSystemNumber], a[NSFileSystemFileNumber]] : nil;
+    };
+    NSArray *originalIdentity = fileIdentity();
+    NoteQu::RichDocument previous;
+    const BOOL native = NXNativePath(path);
+    if (same || [NSFileManager.defaultManager fileExistsAtPath:path]) {
+        NSData *disk = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:error];
+        if (!originalIdentity || !disk || (same && ![NXDigest(disk) isEqual:doc.diskHash])) {
+            doc.upgradeApproval = nil;
+            if (error) *error = NXError(@"The file changed outside NoteQu or is no longer readable. Use Save As to preserve your edits without overwriting it.");
+            return NO;
+        }
+        if (native && !NXDecodeDocument(disk, previous, error)) return NO;
+        if (NXOwnedCompanion(disk)) {
+            if (error) *error = NXError(@"Choose another filename. This file holds legacy NoteQu formatting.");
+            return NO;
+        }
+        expected = NXDigest(disk);
     }
+    const auto kind = !doc.path.length ? NoteQu::PathKind::Untitled :
+        !NXNativePath(doc.path) ? NoteQu::PathKind::Plain :
+        previous.version == NoteQu::Version::V1 ? NoteQu::PathKind::NativeV1 : NoteQu::PathKind::NativeV2;
+    const auto operation = same ? NoteQu::SaveOperation::Save :
+        copy ? NoteQu::SaveOperation::Copy : NoteQu::SaveOperation::SaveAs;
+    auto state = State(doc.editor);
+    const auto decision = NoteQu::decideSave({kind, operation, NoteQu::hasUserFormatting(state),
+        static_cast<bool>(native), NoteQu::fitsV1(state)});
+    const BOOL exportText = decision == NoteQu::SaveDecision::ExportPlain;
+    if (decision == NoteQu::SaveDecision::OfferNativeAs || (exportText && !copy)) {
+        if (error) *error = NXError(@"Use Save As to keep the formatting and embedded links in a .notequ document.");
+        return NO;
+    }
+
     NSData *text = Text(doc.editor);
-    NSString *string = [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding];
-    NSData *encoded = NXEncodeText(string,doc.encoding);
-    if (!encoded) { if (error) *error = NXError(@"The text cannot be represented in the selected encoding."); return NO; }
-    NSMutableData *disk = [NSMutableData new];
-    if (doc.bom) {
-        if (doc.encoding == NSUTF8StringEncoding) [disk appendBytes:"\xef\xbb\xbf" length:3];
-        else if (doc.encoding == NSUTF16LittleEndianStringEncoding) [disk appendBytes:"\xff\xfe" length:2];
-        else [disk appendBytes:"\xfe\xff" length:2];
+    NSData *output = nil;
+    if (native) {
+        const auto version = decision == NoteQu::SaveDecision::KeepV1 ? NoteQu::Version::V1 : NoteQu::Version::V2;
+        output = NXEncodeDocument(text, std::move(state), version, error);
+        if (!output) return NO;
+        if (decision == NoteQu::SaveDecision::ConfirmUpgrade) {
+            NSMutableData *approval = [NXDigest(output) mutableCopy];
+            [approval appendData:[originalIdentity.description dataUsingEncoding:NSUTF8StringEncoding]];
+            NSData *identity = NXDigest(approval);
+            if (![doc.upgradeApproval isEqual:identity]) {
+                doc.upgradeApproval = nil;
+                NSAlert *alert = [NSAlert new];
+                alert.messageText = [NSString stringWithFormat:NXStorageLabel(
+                    @"Saving these features will update “%@”.",
+                    @"Bu özellikleri kaydetmek “%@” belgesini güncelleyecek.",
+                    @"Al guardar estas funciones se actualizará «%@»."), doc.title];
+                alert.informativeText = NXStorageLabel(@"Older versions of NoteQu may no longer open it.",
+                    @"NoteQu’nun eski sürümleri belgeyi artık açamayabilir.",
+                    @"Es posible que las versiones anteriores de NoteQu ya no puedan abrirlo.");
+                [alert addButtonWithTitle:NXStorageLabel(@"Update and Save", @"Güncelle ve Kaydet", @"Actualizar y guardar")];
+                [alert addButtonWithTitle:NXStorageLabel(@"Cancel", @"İptal", @"Cancelar")];
+                if ([alert runModal] != NSAlertFirstButtonReturn) return NO;
+                doc.upgradeApproval = identity;
+            }
+        }
+    } else if (exportText) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = NXStorageLabel(@"Save a plain-text copy without formatting or embedded links?",
+            @"Biçimlendirme ve gömülü bağlantılar olmadan düz metin kopyası kaydedilsin mi?",
+            @"¿Guardar una copia de texto sin formato ni enlaces incrustados?");
+        alert.informativeText = NXStorageLabel(@"The original document will remain open.",
+            @"Özgün belge açık kalacak.", @"El documento original permanecerá abierto.");
+        [alert addButtonWithTitle:NXStorageLabel(@"Export Plain Text", @"Düz Metin Olarak Dışa Aktar", @"Exportar texto sin formato")];
+        [alert addButtonWithTitle:NXStorageLabel(@"Cancel", @"İptal", @"Cancelar")];
+        if ([alert runModal] != NSAlertFirstButtonReturn) return NO;
+        const auto plain = NoteQu::plainProjection({std::string(text.length ? static_cast<const char *>(text.bytes) : "",
+                                                    text.length), std::move(state), true, true});
+        output = [NSData dataWithBytes:plain.data() length:plain.size()];
+    } else {
+        NSString *string = [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding];
+        NSData *encoded = string ? NXEncodeText(string,doc.encoding) : nil;
+        if (!encoded) { if (error) *error = NXError(@"The text cannot be represented in the selected encoding."); return NO; }
+        NSMutableData *disk = [NSMutableData new];
+        if (doc.bom) {
+            if (doc.encoding == NSUTF8StringEncoding) [disk appendBytes:"\xef\xbb\xbf" length:3];
+            else if (doc.encoding == NSUTF16LittleEndianStringEncoding) [disk appendBytes:"\xff\xfe" length:2];
+            else [disk appendBytes:"\xfe\xff" length:2];
+        }
+        [disk appendData:encoded];
+        output = disk;
     }
-    [disk appendData:encoded];
-    if (!NXWrite(disk, path, error)) return NO;
-    doc.path = path; doc.title = path.lastPathComponent; doc.diskHash = NXDigest(disk); doc.restoredDirty = YES;
-    if (!NXWrite(NXCompanion(text, State(doc.editor)), companion, error)) return NO;
+    if (expected.length && (!originalIdentity || ![fileIdentity() isEqual:originalIdentity])) {
+        doc.upgradeApproval = nil;
+        if (error) *error = NXError(@"The destination changed while you were saving. Your edits are still open.");
+        return NO;
+    }
+    if (!NXWriteChecked(output, path, expected, error)) return NO;
+    if (copy) return YES;
+    doc.upgradeApproval = nil;
+    doc.path = path; doc.title = path.lastPathComponent; doc.diskHash = NXDigest(output);
+    if (native) { doc.encoding = NSUTF8StringEncoding; doc.bom = NO; }
     Send(doc.editor, SCI_SETSAVEPOINT); doc.restoredDirty = NO;
     [self tick:nil];
     return YES;
@@ -875,14 +999,23 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
 - (BOOL)saveCurrentAs:(BOOL)saveAs {
     NXDocument *doc = self.current;
     NSString *path = doc.path;
-    if (saveAs || !path.length) {
-        NSSavePanel *panel = [NSSavePanel savePanel]; panel.nameFieldStringValue = doc.title;
+    const BOOL formatted = NoteQu::hasUserFormatting(State(doc.editor));
+    const BOOL native = NXNativePath(path);
+    if (saveAs || !path.length || (formatted && !native)) {
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        panel.nameFieldStringValue = NXSaveName(doc.title, !path.length || native || formatted);
+        if (path.length) panel.directoryURL = [NSURL fileURLWithPath:path.stringByDeletingLastPathComponent];
         if ([panel runModal] != NSModalResponseOK) return NO;
         path = panel.URL.path;
     }
     NSError *error = nil;
-    if (![self saveDocument:doc path:path error:&error]) { Alert(error.localizedDescription); return NO; }
-    return YES;
+    const BOOL exportText = (native || formatted) && !NXNativePath(path);
+    if (![self saveDocument:doc path:path copy:exportText error:&error]) {
+        if (error) Alert(error.localizedDescription);
+        return NO;
+    }
+    // A copy cannot satisfy Save All or closing a dirty tab.
+    return !exportText;
 }
 - (void)save:(id)sender { [self saveCurrentAs:NO]; }
 - (void)saveAs:(id)sender { [self saveCurrentAs:YES]; }
@@ -919,8 +1052,8 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
     bool mixed = query.mixed & field;
     if (field == NoteQu::Bold) format.bold = mixed || !format.bold;
     if (field == NoteQu::Italic) format.italic = mixed || !format.italic;
-    if (field == NoteQu::Underline) format.underline = mixed || !format.underline;
-    if (field == NoteQu::Strike) format.strike = mixed || !format.strike;
+    if (field == NoteQu::Underline) { format.underline = mixed || !format.underline; format.underlineStyle=0; }
+    if (field == NoteQu::Strike) { format.strike = mixed || !format.strike; format.doubleStrike=false; }
     [self apply:format fields:field];
 }
 - (void)changeFamily:(id)sender {
@@ -934,7 +1067,7 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
     NoteQu::Format format; format.mask = NoteQu::Size; format.size = static_cast<int>(size * 100);
     [self apply:format fields:NoteQu::Size];
 }
-- (void)clearFormat:(id)sender { [self apply:NoteQu::Format{} fields:NoteQu::All]; }
+- (void)clearFormat:(id)sender { [self applyRichAction:NoteQu::Action::ResetAll]; }
 - (void)pickColor:(id)sender {
     self.colorField = static_cast<unsigned>([sender tag]);
     NSColorPanel *panel = NSColorPanel.sharedColorPanel; panel.target = self; panel.action = @selector(changeColor:);
@@ -944,7 +1077,10 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
     NSColor *color = [panel.color colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
     unsigned rgb = (unsigned)lround(color.redComponent * 255) | ((unsigned)lround(color.greenComponent * 255) << 8) | ((unsigned)lround(color.blueComponent * 255) << 16);
     NoteQu::Format format; format.mask = self.colorField;
-    if (self.colorField == NoteQu::Fore) format.fore = rgb; else format.highlight = rgb;
+    if (self.colorField == NoteQu::Fore) format.fore = rgb;
+    else if (self.colorField == NoteQu::Back) format.back = rgb;
+    else if (self.colorField == NoteQu::Highlight) format.highlight = rgb;
+    else return;
     [self apply:format fields:self.colorField];
 }
 - (void)makeList:(id)sender { [self toggleList:[sender tag] != 0]; }
@@ -989,6 +1125,7 @@ static NSDictionary *NXBuiltIn(NSString *identifier);
 #include "SessionCommands.inc"
 #include "EncodingCommands.inc"
 #include "TextCommands.inc"
+#include "RichCommands.inc"
 #include "ClipboardCommands.inc"
 #include "SearchCommands.inc"
 #include "NavigationCommands.inc"

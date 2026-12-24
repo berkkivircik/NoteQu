@@ -661,6 +661,7 @@ LRESULT Notepad_plus::init(HWND hwnd)
 	}
 
 	_nativeLangSpeaker.changeMenuLang(_mainMenuHandle);
+	_noteQuTools.rich.install(_mainMenuHandle,_nativeLangSpeaker);
 	NoteQuProductUI::applyMenuLabels(_mainMenuHandle, _nativeLangSpeaker);
     ::ModifyMenuW(_mainMenuHandle, IDM_UPDATE_NPP, MF_BYCOMMAND | MF_STRING, IDM_UPDATE_NPP, L"Check for NoteQu Updates...");
     ::ModifyMenuW(_mainMenuHandle, IDM_CONFUPDATERPROXY, MF_BYCOMMAND | MF_STRING, IDM_CONFUPDATERPROXY, L"Plugin Updater Proxy...");
@@ -7339,6 +7340,7 @@ bool Notepad_plus::reloadLang()
     nppParam.reloadContextMenuFromXmlTree(_mainMenuHandle, _pluginsManager.getMenuHandle());
 
 	_nativeLangSpeaker.changeMenuLang(_mainMenuHandle);
+	_noteQuTools.rich.install(_mainMenuHandle,_nativeLangSpeaker);
 	NoteQuProductUI::applyMenuLabels(_mainMenuHandle, _nativeLangSpeaker);
     ::ModifyMenuW(_mainMenuHandle, IDM_UPDATE_NPP, MF_BYCOMMAND | MF_STRING, IDM_UPDATE_NPP, L"Check for NoteQu Updates...");
     ::ModifyMenuW(_mainMenuHandle, IDM_CONFUPDATERPROXY, MF_BYCOMMAND | MF_STRING, IDM_CONFUPDATERPROXY, L"Plugin Updater Proxy...");
@@ -9189,6 +9191,11 @@ void Notepad_plus::updateCommandShortcuts()
 				shortcutName = menuName;
 		}
 
+		if (id >= IDM_NOTEQU_RICH && id < IDM_NOTEQU_RICH + std::size(NoteQu::commands)) {
+			shortcutName = menuName;
+			if (NoteQu::commands[id-IDM_NOTEQU_RICH].action >= NoteQu::Action::ResetBold)
+				shortcutName = std::wstring(_noteQuTools.rich.resetLabel()) + L" / " + menuName;
+		}
 		csc.setName(wstring2string(menuName, CP_UTF8).c_str(), wstring2string(shortcutName, CP_UTF8).c_str());
 
 		csc.setCategoryFromMenu(_mainMenuHandle);

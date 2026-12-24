@@ -2149,6 +2149,7 @@ LRESULT Notepad_plus::process(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
 						else if (_pEditView->execute(SCI_GETSELECTIONEMPTY))
 							link.reset();
 					}
+					_noteQuTools.rich.context(scintillaContextmenu.getMenuHandle());
 					if (link && !link->target.empty() && !_pEditView->execute(SCI_GETREADONLY))
 					{
 						HMENU menu = scintillaContextmenu.getMenuHandle();
