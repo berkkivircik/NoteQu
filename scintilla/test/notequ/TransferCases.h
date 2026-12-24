@@ -125,6 +125,49 @@ inline void testTransferCases() {
 	check(paste && paste->text == data.plain && paste->state.runs.size() == 4 &&
 		paste->state.runs.back().start == 7 && paste->state.formats.at(1).bold, "excel_with_crlf");
 	data = {};
+	data.plain = "NoteQu\tsample\r\n";
+	data.html = "<html><head><style>.xl65 {font-family:Calibri;font-size:11pt;font-weight:700;"
+		"font-style:italic;color:#ff0000}</style></head><body><table><tr><td class=xl65>NoteQu</td>"
+		"<td class=xl65><a href='https://example.org/'>sample</a></td></tr></table></body></html>";
+	paste = importFragment(data);
+	check(paste && paste->state.runs.size() == 2 && paste->state.links.size() == 1, "excel_import_cell_runs");
+	const auto excel = exportFragment(*paste);
+	check(excel && excel->html.find("<table") != std::string::npos &&
+		excel->html.find("<td style=\"") != std::string::npos &&
+		excel->html.find("font-weight:bold") < excel->html.find(">NoteQu") &&
+		excel->html.find(">NoteQu</td><td style=\"") != std::string::npos &&
+		excel->html.find("</tr></table>") != std::string::npos &&
+		excel->html.find("</tr>") == excel->html.rfind("</tr>") &&
+		excel->html.find("</p>") == std::string::npos && excel->html.find('\t') == std::string::npos &&
+		excel->rtf.find("\\trowd") != std::string::npos && excel->rtf.find("\\cellx") != std::string::npos,
+		"excel_publish_two_real_cells");
+	const auto original = *paste;
+	for (const bool html : {true,false}) {
+		data = {};
+		data.plain = excel->plain;
+		if (html) data.html = windowsHTML(excel->html);
+		else data.rtf = excel->rtf;
+		paste = importFragment(data);
+		check(paste && paste->text == original.text && paste->state.links == original.state.links &&
+			paste->state.runs.size()==2 && paste->state.formats.at(paste->state.runs.front().style).bold &&
+			paste->state.formats.at(paste->state.runs.back().style).italic,
+			html ? "excel_html_links_and_styles" : "excel_rtf_links_and_styles");
+	}
+	Fragment cells{"\tMixed\t\t\nA\tB\tC\t",{},true,true};
+	cells.state.formats = original.state.formats;
+	cells.state.runs = {{2,4,1},{9,10,1}};
+	const auto grid = exportFragment(cells);
+	check(grid && grid->html.find("<td></td>") != std::string::npos &&
+		grid->html.find("<span style=") != std::string::npos, "mixed_cell_and_empty_cells");
+	for (const bool html : {true,false}) {
+		data = {};
+		if (html) data.html = windowsHTML(grid->html);
+		else data.rtf = grid->rtf;
+		paste = importFragment(data);
+		check(paste && paste->text == cells.text && paste->state.runs.size()==2 && paste->state.runs.front().start==2,
+			html ? "excel_html_rows" : "excel_rtf_rows");
+	}
+	data = {};
 	data.plain = "Top\r\nNext";
 	data.html = "<b>Top\r</b><a href='javascript:alert(1)'><i>Next</i></a>";
 	paste = importFragment(data);

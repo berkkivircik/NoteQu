@@ -32,7 +32,7 @@ class RTFReader {
 	int currentLevel = -1, currentList = 0, patternBytes = 0;
 	unsigned color = 0;
 	int codepage = 1252, skip = 0, high = 0;
-	bool terminalCell = false;
+	bool terminalCell = false, terminalRow = false;
 	Position lineStart = 0;
 	std::string pending, buffer;
 
@@ -206,6 +206,7 @@ class RTFReader {
 			else if (name == "v") g.hidden = on;
 			else if (name == "par" || name == "row") {
 				terminalCell = false;
+				terminalRow = name == "row";
 				return endLine();
 			} else if (name == "cell") {
 				if (terminalCell && !builder.append("\t",{})) return false;
@@ -277,7 +278,11 @@ public:
 			if (c == '}') {
 				if (!flush()) return false;
 				if (groups.size() == 1) {
-					if (!trim(input).empty() || high || !finishParagraph(false)) return false;
+					if (!trim(input).empty() || high) return false;
+					// A final row delimiter closes its table, not an extra empty row.
+					if (terminalRow && !builder.text.empty() && builder.position()==lineStart)
+						builder.text.pop_back();
+					else if (!finishParagraph(false)) return false;
 					out.firstComplete = lineStart != 0 || group().paragraph.listId != 0;
 					out.lastComplete = group().paragraph.listId != 0 && builder.position() != lineStart;
 					return builder.finish(out);

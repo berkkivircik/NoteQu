@@ -211,13 +211,32 @@ inline void write(View text, const State &state, bool firstComplete, bool lastCo
 		}
 	};
 	size_t run = 0, link = 0;
+	bool tableOpen = false;
 	for (size_t start=0;;) {
 		const auto end = std::min(text.size(),text.find_first_of("\r\n",start));
 		const auto p = paragraphAt(state,static_cast<Position>(start));
 		const bool complete = (start || firstComplete) && (end != text.size() || lastComplete);
 		const auto label = p.kind ? sequences[p.listId].next(p) : std::string{};
 		const auto style = blockCSS(p);
-		if (p.kind) {
+		// Spreadsheet consumers use cell boundaries, not text tabs inside
+		// paragraphs. Keep neighboring rows together and lists structural.
+		const auto row = text.substr(start,end-start);
+		const bool tabular = !p.kind && row.find('\t') != View::npos;
+		if (tableOpen && !tabular) {
+			html += "</table>";
+			tableOpen = false;
+		}
+		if (tabular) {
+			closeLists(0);
+			if (!tableOpen) html += "<table>";
+			tableOpen = true;
+			html += "<tr>";
+			const size_t cells = static_cast<size_t>(std::count(row.begin(),row.end(),'\t')) + 1;
+			if (cells > 16384) return;
+			const size_t width = std::min<size_t>(1800,31000/cells);
+			rtf += "\\trowd\\trgaph108";
+			for (size_t i=1;i<=cells;++i) rtf += "\\cellx"+to_string(width*i);
+		} else if (p.kind) {
 			const auto depth = static_cast<size_t>(p.level+1);
 			if (!openLists.empty() && openLists.front().listId != p.listId)
 				closeLists(0);
@@ -246,49 +265,73 @@ inline void write(View text, const State &state, bool firstComplete, bool lastCo
 		}
 		rtf += tables.paragraph(p,label);
 		if (tables.lists.size() > 4096) return;
-		for (size_t pos=start; pos<end;) {
-			while (run < state.runs.size() && static_cast<size_t>(state.runs[run].end) <= pos) ++run;
-			while (link < state.links.size() && static_cast<size_t>(state.links[link].end) <= pos) ++link;
-			auto stop = end;
-			unsigned id = 0;
-			const Link *target = nullptr;
-			if (run < state.runs.size()) {
-				const auto &r = state.runs[run];
-				if (static_cast<size_t>(r.start) <= pos) {
-					id = r.style;
-					stop = std::min(stop,static_cast<size_t>(r.end));
-				} else stop = std::min(stop,static_cast<size_t>(r.start));
+		if (tabular) rtf += "\\intbl ";
+		for (size_t cell=start;;) {
+			const auto cellEnd = tabular ? std::min(end,text.find('\t',cell)) : end;
+			unsigned cellStyle = 0;
+			if (tabular) {
+				while (run < state.runs.size() && static_cast<size_t>(state.runs[run].end) <= cell) ++run;
+				if (cell < cellEnd && run < state.runs.size() &&
+					static_cast<size_t>(state.runs[run].start) <= cell && static_cast<size_t>(state.runs[run].end) >= cellEnd)
+					cellStyle = state.runs[run].style;
+				// Excel imports uniform fonts, colors and emphasis from td.
+				// Retain spans for individually formatted parts of a cell.
+				html += cellStyle ? "<td style=\""+escaped(characterCSS(state.formats[cellStyle]))+"\">" : "<td>";
 			}
-			if (link < state.links.size()) {
-				const auto &l = state.links[link];
-				if (static_cast<size_t>(l.start) <= pos) {
-					target = &l;
-					stop = std::min(stop,static_cast<size_t>(l.end));
-				} else stop = std::min(stop,static_cast<size_t>(l.start));
+			for (size_t pos=cell; pos<cellEnd;) {
+				while (run < state.runs.size() && static_cast<size_t>(state.runs[run].end) <= pos) ++run;
+				while (link < state.links.size() && static_cast<size_t>(state.links[link].end) <= pos) ++link;
+				auto stop = cellEnd;
+				unsigned id = 0;
+				const Link *target = nullptr;
+				if (run < state.runs.size()) {
+					const auto &r = state.runs[run];
+					if (static_cast<size_t>(r.start) <= pos) {
+						id = r.style;
+						stop = std::min(stop,static_cast<size_t>(r.end));
+					} else stop = std::min(stop,static_cast<size_t>(r.start));
+				}
+				if (link < state.links.size()) {
+					const auto &l = state.links[link];
+					if (static_cast<size_t>(l.start) <= pos) {
+						target = &l;
+						stop = std::min(stop,static_cast<size_t>(l.end));
+					} else stop = std::min(stop,static_cast<size_t>(l.start));
+				}
+				const auto part = text.substr(pos,stop-pos);
+				if (target) {
+					html += "<a href=\""+escaped(target->target)+"\">";
+					rtf += "{\\field{\\*\\fldinst HYPERLINK \""+rtfText(target->target)+"\"}{\\fldrslt ";
+				}
+				if (id) {
+					if (!cellStyle) html += "<span style=\""+escaped(characterCSS(state.formats[id]))+"\">";
+					rtf += "{"+tables.character(state.formats[id])+" ";
+				}
+				html += escaped(part);
+				rtf += rtfText(part);
+				if (id) { if (!cellStyle) html += "</span>"; rtf += '}'; }
+				if (target) { html += "</a>"; rtf += "}}"; }
+				if (html.size() > clipboardExternalLimit || rtf.size() > clipboardExternalLimit) return;
+				pos = stop;
 			}
-			const auto part = text.substr(pos,stop-pos);
-			if (target) {
-				html += "<a href=\""+escaped(target->target)+"\">";
-				rtf += "{\\field{\\*\\fldinst HYPERLINK \""+rtfText(target->target)+"\"}{\\fldrslt ";
-			}
-			if (id) {
-				html += "<span style=\""+escaped(characterCSS(state.formats[id]))+"\">";
-				rtf += "{"+tables.character(state.formats[id])+" ";
-			}
-			html += escaped(part);
-			rtf += rtfText(part);
-			if (id) { html += "</span>"; rtf += '}'; }
-			if (target) { html += "</a>"; rtf += "}}"; }
-			if (html.size() > clipboardExternalLimit || rtf.size() > clipboardExternalLimit) return;
-			pos = stop;
+			if (!tabular) break;
+			html += "</td>";
+			rtf += "\\cell ";
+			if (cellEnd == end) break;
+			cell = cellEnd+1;
 		}
-		if (!p.kind) html += complete ? "</p>" : "</div>";
+		if (tabular) {
+			html += "</tr>";
+			rtf += "\\row\n";
+		} else if (!p.kind) html += complete ? "</p>" : "</div>";
 		if (end == text.size()) break;
-		rtf += "\\par\n";
+		if (!tabular) rtf += "\\par\n";
 		start = end + (text.substr(end,2) == "\r\n" ? 2 : 1);
+		if (tabular && start == text.size()) break;
 		if (html.size() > clipboardExternalLimit || rtf.size() > clipboardExternalLimit) return;
 	}
 	closeLists(0);
+	if (tableOpen) html += "</table>";
 	html += "<!--EndFragment--></body></html>";
 	if (html.size() <= clipboardExternalLimit) data.html = std::move(html);
 	const auto header = tables.header();
