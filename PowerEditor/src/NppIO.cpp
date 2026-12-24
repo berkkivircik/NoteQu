@@ -2173,6 +2173,13 @@ bool Notepad_plus::fileRename(BufferID bufferID)
 	bool isFileExisting = doesFileExist(oldFileNamePath.c_str());
 	if (isFileExisting)
 	{
+		if (!NoteQu::isDocumentPath(oldFileNamePath.c_str()) && MainFileManager.hasNoteQuFormatting(bufferID))
+		{
+			_nativeLangSpeaker.messageBox("NoteQuRenameRich", _pPublicInterface->getHSelf(),
+				L"Use Save As to save this file as a .notequ document with its formatting and links.",
+				L"Cannot Rename File", MB_OK | MB_ICONWARNING);
+			return false;
+		}
 		CustomFileDialog fDlg(_pPublicInterface->getHSelf());
 
 		fDlg.setExtFilter(L"All types", L".*");
@@ -2187,6 +2194,13 @@ bool Notepad_plus::fileRename(BufferID bufferID)
 
 		if (!fn.empty())
 		{
+			if (NoteQu::isLegacyCompanion(fn.c_str()))
+			{
+				_nativeLangSpeaker.messageBox("NoteQuRenameCompanion", _pPublicInterface->getHSelf(),
+					L"This file stores formatting for another document. Choose a different name.",
+					L"Cannot Rename File", MB_OK | MB_ICONWARNING);
+				return false;
+			}
 			_pluginsManager.notify(&scnN);
 			success = MainFileManager.moveFile(bufferID, fn.c_str());
 			scnN.nmhdr.code = success ? NPPN_FILERENAMED : NPPN_FILERENAMECANCEL;

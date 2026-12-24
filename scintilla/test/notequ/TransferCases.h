@@ -72,6 +72,19 @@ inline void testTransferCases() {
 			plainProjection(*paste) == copy->plain, "no_double_number");
 		source = *paste;
 	}
+	Fragment nested{"top\nsub\ndeep",{},true,true};
+	ParagraphStyle bullet;
+	bullet.kind=1; bullet.listId=1;
+	nested.state.blocks[0]=bullet;
+	bullet.level=1;
+	nested.state.blocks[4]=bullet;
+	bullet.level=2; bullet.kind=4;
+	nested.state.blocks[8]=bullet;
+	const auto indented=plainProjection(nested);
+	check(indented=="\xe2\x80\xa2 top\n  \xe2\x80\xa2 sub\n    a. deep" &&
+		materializeLabels(nested).text==indented, "indent_bullets_and_flat_numbering");
+	nested.state.blocks[8].kind=3;
+	check(plainProjection(nested).ends_with("\n1.1.1. deep"), "hierarchical_numbers_stay_compact");
 	auto literal = materializeLabels(source);
 	check(literal.text == copy->plain && literal.state.links.front().start == static_cast<Position>(copy->plain.find("Scope")) &&
 		plainProjection(literal) == literal.text, "materialize_once");

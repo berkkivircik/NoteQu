@@ -140,13 +140,18 @@ struct Marker {
 	Position start;
 	std::string label;
 };
-std::vector<Marker> markers(const Fragment &fragment) {
+std::vector<Marker> markers(const Fragment &fragment, View bullet) {
 	std::map<int,ListSequence> sequences;
 	std::vector<Marker> result;
 	for (const auto &entry : fragment.state.blocks) {
 		const auto &p = entry.second;
-		if (p.kind && entry.first >= 0 && static_cast<size_t>(entry.first) <= fragment.text.size())
-			result.push_back({entry.first, sequences[p.listId].next(p) + ' '});
+		if (p.kind && entry.first >= 0 && static_cast<size_t>(entry.first) <= fragment.text.size()) {
+			auto label = sequences[p.listId].next(p);
+			if (p.kind == 1) label = bullet;
+			if (p.kind != 3 && p.level > 0 && p.level <= 8)
+				label.insert(0,static_cast<size_t>(p.level)*2,' ');
+			result.push_back({entry.first, label + ' '});
+		}
 	}
 	return result;
 }
@@ -167,11 +172,11 @@ std::string insertMarkers(View text, const std::vector<Marker> &labels) {
 } // namespace
 
 std::string plainProjection(const Fragment &fragment) {
-	return insertMarkers(fragment.text, markers(fragment));
+	return insertMarkers(fragment.text, markers(fragment, utf8Bullet));
 }
 
-Fragment materializeLabels(const Fragment &fragment) {
-	const auto labels = markers(fragment);
+Fragment materializeLabels(const Fragment &fragment, View bullet) {
+	const auto labels = markers(fragment, bullet);
 	if (labels.empty())
 		return fragment;
 	Fragment result;

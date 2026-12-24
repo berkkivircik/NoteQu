@@ -88,6 +88,70 @@ void testRichCases(Send send, Check check) {
     check(paragraphAt(state(),0).align==1 && paragraphAt(state(),3).align==2,"terminal separator preserves suffix paragraph");
     send(SCI_UNDO,0,0);
     check(paragraphAt(state(),5).align==2,"restore original suffix");
+    auto contents=[&] {
+        std::string value(static_cast<size_t>(send(SCI_GETLENGTH,0,0))+1,'\0');
+        send(SCI_GETTEXT,value.size(),reinterpret_cast<intptr_t>(value.data()));
+        value.pop_back();
+        return value;
+    };
+    ParagraphStyle item;
+    item.listId=1; item.kind=2;
+    for (const bool multiple : {false,true}) {
+        for (const auto mode : {PasteMode::Text,PasteMode::Special}) {
+            send(SCI_SETTEXT,0,reinterpret_cast<intptr_t>(""));
+            send(SetState,0,ptr(empty));
+            send(SCI_EMPTYUNDOBUFFER,0,0);
+            Fragment list{multiple ? "A\nB" : "A",{},true,true};
+            list.state.blocks[0]=item;
+            if (multiple) list.state.blocks[2]=item;
+            check(send(InsertFragment,0,ptr(list)) && state().blocks==list.state.blocks,"paste list-only source");
+            PastePolicy filtered{mode,{All,ParagraphFields,true}};
+            const auto expected=multiple ? "1. A\n2. B" : "1. A";
+            check(send(ReapplyPaste,0,ptr(filtered)) && contents()==expected && state().blocks.empty(),
+                "reapply materializes each label once and clears inherited lists");
+            send(SCI_UNDO,0,0);
+            check(contents()==list.text && state().blocks==list.state.blocks,"undo restores structural list");
+            send(SCI_REDO,0,0);
+            check(contents()==expected && state().blocks.empty(),"redo restores literal list");
+        }
+    }
+    send(SCI_SETTEXT,0,reinterpret_cast<intptr_t>("tail"));
+    send(SetState,0,ptr(empty));
+    send(ApplyBlock,0,ptr(left));
+    send(SCI_SETSEL,0,0);
+    Fragment beforeSuffix{"A\n",{},true,true};
+    beforeSuffix.state.blocks[0]=item;
+    PastePolicy literal{PasteMode::Text};
+    check(send(InsertFragment,0,ptr(beforeSuffix)) && send(ReapplyPaste,0,ptr(literal)) &&
+        contents()=="1. A\ntail" && paragraphAt(state(),5).align==1 && !paragraphAt(state(),5).kind,
+        "list reapply preserves the suffix block");
+
+#ifdef _WIN32
+    const auto previousCharset=send(SCI_STYLEGETCHARACTERSET,STYLE_DEFAULT,0);
+    send(SCI_STYLESETCHARACTERSET,STYLE_DEFAULT,SC_CHARSET_ANSI);
+    send(SCI_SETCODEPAGE,0,0);
+    send(SCI_SETTEXT,0,reinterpret_cast<intptr_t>(""));
+    send(SetState,0,ptr(empty));
+    Fragment ansi{"A\nB",{},true,true};
+    item.kind=1;
+    ansi.state.blocks[0]=item;
+    item.level=1; ansi.state.blocks[2]=item;
+    ansi.state.links={{2,3,"https://example.org/"}};
+    ansi.state.formats.push_back(pasted);
+    ansi.state.runs={{2,3,1}};
+    PastePolicy noList{PasteMode::Special,{All,ParagraphFields,true}};
+    send(SetPastePolicy,0,ptr(noList));
+    const auto cp1252="\x95 A\n  \x95 B";
+    check(send(InsertFragment,0,ptr(ansi)) && contents()==cp1252 &&
+        state().links.at(0).start==8 && state().runs.at(0).start==8,
+        "ANSI paste special uses single-byte bullets before mapping styles and links");
+    options={}; send(SetPastePolicy,0,ptr(options));
+    check(send(ReapplyPaste,0,ptr(options)) && contents()==ansi.text &&
+        send(ReapplyPaste,0,ptr(literal)) && contents()==cp1252 && state().blocks.empty() && state().links.empty(),
+        "ANSI reapply source to text retains document encoding");
+    send(SCI_SETCODEPAGE,SC_CP_UTF8,0);
+    send(SCI_STYLESETCHARACTERSET,STYLE_DEFAULT,previousCharset);
+#endif
     // CR and LF can form one hard break without changing the line count.
     Restore edges;
     edges.state.blocks[0].align=1;

@@ -371,6 +371,8 @@ int main() {
     send(NoteQu::SetState, 0, reinterpret_cast<LPARAM>(&empty));
     NoteQu::loadSidecar(editor, fixture.c_str());
     check(query(0, 5).value == f, "sidecar restores combined format");
+    check(NoteQu::isLegacyCompanion(newCompanion.c_str()) && !NoteQu::isLegacyCompanion(fixture.c_str()),
+          "rename protects a legacy companion target but permits ordinary names");
     {
       const auto path = fixture + L".notequ";
       const auto exported = fixture + L".export.txt";
@@ -437,6 +439,7 @@ int main() {
           "prepare a previous-release companion fixture");
     send(NoteQu::SetState, 0, reinterpret_cast<LPARAM>(&empty));
     NoteQu::loadSidecar(editor, fixture.c_str());
+    check(NoteQu::isLegacyCompanion(oldCompanion.c_str()), "rename also protects the older companion signature");
     check(query(0, 5).value == f && readBytes(oldCompanion) == oldBytes && !std::filesystem::exists(newCompanion),
           "previous companion restores all attributes without renaming");
     companionState.links = {{0, 5, "https://example.test/legacy"}};

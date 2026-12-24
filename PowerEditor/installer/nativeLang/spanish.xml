@@ -1506,6 +1506,8 @@ Al cargar, Windows se autenticará automáticamente en ese servidor, lo que podr
 			<NoteQuDocumentInvalid title="Abrir documento de NoteQu" message="No se pudo leer el documento de NoteQu. Puede que esté dañado o que utilice un formato incompatible."/>
 			<NoteQuExportPlain title="Exportar texto sin formato" message="¿Guardar una copia sin formato ni enlaces insertados? El documento original seguirá abierto."/>
 			<NoteQuUpgrade title="Actualizar documento de NoteQu" message="Al guardar estas características se actualizará «$STR_REPLACE$». Es posible que las versiones anteriores de NoteQu ya no puedan abrirlo. ¿Actualizar y guardar?"/>
+			<NoteQuRenameRich title="No se puede cambiar el nombre del archivo" message="Use Guardar como para guardar el archivo como documento .notequ y conservar el formato y los enlaces."/>
+			<NoteQuRenameCompanion title="No se puede cambiar el nombre del archivo" message="Este archivo contiene el formato de otro documento. Elija otro nombre."/>
 			<NoteQuChanged title="Error al guardar" message="El archivo se modificó fuera de NoteQu. Utilice Guardar como para conservar los cambios sin sobrescribirlo."/>
 			<NoteQuAnsiConversion title="Convertir a UTF-8" message="Guardar este archivo ANSI como documento de NoteQu borra el historial de deshacer. ¿Continuar?"/>
 			<NoteQuRecoveryFailed title="Guardar" message="No se pudo hacer una copia de seguridad de los últimos cambios en «$STR_REPLACE$». ¿Guardar el documento ahora? Si elige No, se descartarán esos cambios."/>

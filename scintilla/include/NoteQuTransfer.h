@@ -31,7 +31,8 @@ inline constexpr size_t clipboardNativeLimit = 64 * 1024 * 1024;
 std::optional<Fragment> importFragment(const ClipboardData &data);
 std::optional<ClipboardData> exportFragment(const Fragment &fragment);
 std::string plainProjection(const Fragment &fragment);
-Fragment materializeLabels(const Fragment &fragment);
+inline constexpr std::string_view utf8Bullet = "\xe2\x80\xa2";
+Fragment materializeLabels(const Fragment &fragment, std::string_view bullet = utf8Bullet);
 std::string windowsHTML(std::string_view html);
 
 // Transform independent, complete character spans once. A position common to

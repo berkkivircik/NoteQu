@@ -1256,7 +1256,9 @@ bool FileManager::moveFile(BufferID id, const wchar_t* newFileName)
 
 	Buffer* buf = getBufferByID(id);
 	const wchar_t* fileNamePath = buf->getFullPathName();
-	if (NoteQu::isDocumentPath(fileNamePath) != NoteQu::isDocumentPath(newFileName)) return false;
+	const bool native = NoteQu::isDocumentPath(fileNamePath);
+	if (native != NoteQu::isDocumentPath(newFileName) || (!native && hasNoteQuFormatting(id)) ||
+		NoteQu::isLegacyCompanion(newFileName)) return false;
 	if (!::MoveFileExW(fileNamePath, newFileName, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
 	{
 		if (::GetLastError() != ERROR_ACCESS_DENIED)

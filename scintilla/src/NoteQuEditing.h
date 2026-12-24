@@ -22,11 +22,12 @@ inline bool validPolicy(const PastePolicy &p) {
     return p.mode>=PasteMode::Source && p.mode<=PasteMode::Special &&
         p.customFields.characters<=All && p.customFields.paragraphs<=BlockFields;
 }
-inline Fragment adapt(const Fragment &source, const Destination &dest, const PastePolicy &policy) {
+inline Fragment adapt(const Fragment &source, const Destination &dest, const PastePolicy &policy,
+                      bool replace, std::string_view bullet) {
     const auto mode=policy.mode;
     const auto custom=mode==PasteMode::Special;
     auto result=(mode==PasteMode::Text || (custom && !(policy.customFields.paragraphs & List)))
-        ? materializeLabels(source) : source;
+        ? materializeLabels(source,bullet) : source;
     auto &s=result.state;
     if (mode==PasteMode::Text || (custom && !policy.customFields.links)) s.links.clear();
     const bool plain=!hasUserFormatting(source.state);
@@ -46,6 +47,10 @@ inline Fragment adapt(const Fragment &source, const Destination &dest, const Pas
     int nextId=dest.firstListId;
     // Only complete, independent paragraphs get source layout. Keep the
     // surrounding paragraphs when either end is joined to existing text.
+    // Erasing a previous paste keeps its first block. InsertString can then
+    // propagate that block to every newly inserted paragraph. Explicit
+    // defaults clear this inheritance even when only a list was removed.
+    const bool resetInherited=replace && dest.startsLine && source.state.blocks.contains(0);
     const auto &text=result.text;
     for (size_t start=0;start<text.size();) {
         const auto end=text.find_first_of("\r\n",start);
@@ -66,13 +71,13 @@ inline Fragment adapt(const Fragment &source, const Destination &dest, const Pas
                 else mergeBlock(p,{},List);
             }
         }
-        if (p!=ParagraphStyle{} || sourceBlock!=ParagraphStyle{} || dest.paragraph!=ParagraphStyle{})
+        if (resetInherited || p!=ParagraphStyle{} || sourceBlock!=ParagraphStyle{} || dest.paragraph!=ParagraphStyle{})
             s.blocks[pos]=p;
         if (last) break;
         start=end+1;
         if (text[end]=='\r' && start<text.size() && text[start]=='\n') ++start;
     }
-    if (!dest.endsLine && !text.empty() && (text.back()=='\n' || text.back()=='\r'))
+    if ((!dest.endsLine || resetInherited) && !text.empty() && (text.back()=='\n' || text.back()=='\r'))
         s.blocks[static_cast<Position>(text.size())]=dest.trailing;
     return result;
 }

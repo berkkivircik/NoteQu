@@ -2304,7 +2304,10 @@ bool Editor::PasteFragment(NoteQu::Fragment fragment, bool explicitSource) {
 bool Editor::ApplyFragment(NoteQu::PasteReceipt captured, const NoteQu::PastePolicy &policy, bool replace) {
     if (pdoc->IsReadOnly() || !NoteQu::validPolicy(policy) ||
         RangeContainsProtected(captured.start,captured.end)) return false;
-    const auto fragment=NoteQu::adapt(captured.source,captured.destination,policy);
+    // Source bytes are already in the document encoding. Convert generated
+    // bullets before computing run and link offsets, including on reapply.
+    const auto fragment=NoteQu::adapt(captured.source,captured.destination,policy,replace,
+        EncodedFromUTF8(NoteQu::utf8Bullet));
     if (fragment.text.empty()) return false;
     receipt.reset();
     UndoGroup group(pdoc);

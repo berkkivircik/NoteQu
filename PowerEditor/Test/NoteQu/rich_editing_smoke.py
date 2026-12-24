@@ -181,6 +181,27 @@ def save_conflict(app, docs):
     print("PASS cancel Save All and protect an externally modified upgrade target")
 
 
+def protect_rename(app, docs):
+    source = docs / "formatted.txt"
+    source.write_bytes(b"\xef\xbb\xbf" + TEXT)
+    companion = Path(str(source) + ".notex")
+    # One ordinary style, one bold style and a single formatted text run.
+    state = b"NOTEX01\0" + struct.pack("<19Q", 2, 1, 0, 0, 1300, 0, 0, 0, 0,
+                                       1, 1, 1300, 0, 0, 0, 0, 0, len(TEXT), 1)
+    companion.write_bytes(b"NOTEXSC1" + hashlib.sha256(TEXT).digest() + state)
+    inventory = {item: item.read_bytes() for item in docs.iterdir()}
+    with running(app, source) as (proc, main, editor, _):
+        assert u.SendMessageW(editor, HAS_FORMATTING, 0, 0) and not u.SendMessageW(editor, 2159, 0, 0)
+        press(main, 41017)  # Rename
+        warning = wait_until(lambda: modal(proc, lambda w: "Cannot Rename File" in field_text(w)),
+                             "refuse rename of clean formatted plain document")
+        assert find_child(warning, "Static", lambda w: "Save As" in field_text(w))
+        press(warning, 1)
+        wait_until(lambda: not u.IsWindow(warning), "dismiss rename warning")
+    assert {item: item.read_bytes() for item in docs.iterdir()} == inventory
+    print("PASS rename preserves a clean formatted text file and its matched legacy companion")
+
+
 def plain(app, docs):
     source = docs / "guide.txt"
     source.write_bytes(b"\xef\xbb\xbf" + TEXT)
@@ -212,6 +233,7 @@ def main():
             shutil.copy2(Path(__file__).resolve().parents[2] / "src" / name, root / name)
         edit_legacy(app, docs)
         save_conflict(app, docs)
+        protect_rename(app, docs)
         plain(app, docs)
 
 
