@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Berk Kivircik. SPDX-License-Identifier: GPL-3.0-only
 // Behavioral regression tests, added 2026-11-01.
+#include "NoteQuRTF.h"
 static NSData *Sample();
 @implementation NXApp (ParityTests)
 - (void)parityTests {
@@ -95,17 +96,15 @@ static NSData *Sample();
         auto word = State(view);
         Check([view.string isEqual:@"Word"] && !word.runs.empty(), "RTF fallback after conflicting HTML");
         auto wf = word.formats[word.runs.front().style];
-        if (wf.size != 1650 || !wf.bold || !wf.italic || !wf.underline || !wf.strike ||
-            wf.fore != 0x302010 || wf.back != 0xffff) {
-            NSAttributedString *decoded = [[NSAttributedString alloc] initWithRTF:rtf documentAttributes:nil];
-            fprintf(stderr, "RTF fixture: size=%d bold=%d italic=%d underline=%d strike=%d fore=%06x back=%06x\n%s\n",
-                    (int)wf.size, wf.bold, wf.italic, wf.underline, wf.strike, (unsigned)wf.fore, (unsigned)wf.back,
-                    decoded.description.UTF8String);
-        }
         Check(wf.bold && wf.italic && wf.underline && wf.strike, "RTF keeps bold, italic, underline and strikethrough");
         Check(wf.size == 1650, "RTF keeps half-point sizes");
         Check(wf.fore == 0x302010, "RTF keeps text color");
         Check(wf.back == 0xffff, "RTF keeps background color");
+        using NoteQu::ClipboardImport::appKitRTF;
+        Check(appKitRTF(R"({\rtf1 \\highlight2 \highlight2 a\highlight0 b\bin11 \highlight4})") ==
+              R"({\rtf1 \\highlight2 \cb2 a\cb0 b\bin11 \highlight4})",
+              "RTF highlighting leaves escaped text and binary data intact");
+        Check(appKitRTF(R"({\bin99 \highlight4})").empty(), "reject truncated RTF binary data");
         SetText(view, NSData.data);
         external(nil, nil);
         [board setData:rtf forType:NSPasteboardTypeRTF];

@@ -4,11 +4,15 @@
 
 #import <Cocoa/Cocoa.h>
 #include "NoteQuClipboardImport.h"
+#include "NoteQuRTF.h"
 
 namespace NoteQu::ClipboardImport {
 
 inline std::optional<unsigned> pasteColor(NSColor *input) {
-	NSColor *color = [input colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+	// AppKit labels unprofiled RTF table entries as generic RGB. Converting
+	// those entries to sRGB would change the original 8-bit channel values.
+	NSColor *color = [input.colorSpace isEqual:NSColorSpace.genericRGBColorSpace] ?
+		input : [input colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
 	if (!color || color.alphaComponent <= 0)
 		return {};
 	auto channel = [](CGFloat value) {
@@ -61,6 +65,13 @@ inline bool readRTF(NSPasteboard *board, std::string &text, State &state) {
 	if (!data.length || data.length > maxBytes)
 		return false;
 	@try {
+		const View raw(static_cast<const char *>(data.bytes), data.length);
+		if (raw.find("\\highlight") != View::npos) {
+			const auto mapped = appKitRTF(raw);
+			if (mapped.empty())
+				return false;
+			data = [NSData dataWithBytes:mapped.data() length:mapped.size()];
+		}
 		NSAttributedString *rich = [[NSAttributedString alloc] initWithRTF:data documentAttributes:nil];
 		if (!rich.length || rich.length > maxBytes)
 			return false;
