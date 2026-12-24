@@ -1478,7 +1478,7 @@ void Document::ApplyPastedFormat(Sci::Position start, Sci::Position end, const N
 				return;
 		}
 	}
-	NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links};
+	NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links, rich.state.blocks};
 	rich.apply({start, end, {}});
 	rich.applyLink({start, end, {}});
 	std::vector<unsigned> styles(pasted.formats.size());
@@ -1500,15 +1500,55 @@ void Document::ApplyPastedFormat(Sci::Position start, Sci::Position end, const N
 		links.push_back({start + link.start, start + link.end, link.target});
 	std::inplace_merge(links.begin(), links.begin() + firstLink, links.end(),
 		[](const NoteQu::Link &a, const NoteQu::Link &b) { return a.start < b.start; });
-	if (before.runs != runs || before.links != links)
+    for (const auto &[offset, paragraph] : pasted.blocks) {
+        const auto pos = start + static_cast<Sci::Position>(offset);
+        if (offset < 0 || offset > end-start || LineStartPosition(pos) != pos ||
+            !NoteQu::validParagraph(paragraph)) continue;
+        if (paragraph == NoteQu::ParagraphStyle{}) rich.state.blocks.erase(pos);
+        else rich.state.blocks[pos] = paragraph;
+    }
+    if (before.runs != runs || before.links != links || before.blocks != rich.state.blocks)
 		RecordRichChange(std::move(before));
+}
+
+bool Document::ApplyBlockChange(const NoteQu::BlockChange &change) {
+    if (cb.IsReadOnly() || change.start < 0 || change.end < change.start ||
+        change.end > LengthNoExcept() || change.fields > NoteQu::BlockFields ||
+        !NoteQu::validParagraph(change.value) || change.levelDelta < -1 || change.levelDelta > 1) return false;
+    const auto first = SciLineFromPosition(change.start);
+    const auto last = SciLineFromPosition(change.end > change.start ? change.end - 1 : change.start);
+    NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links, rich.state.blocks};
+    auto &blocks = rich.state.blocks;
+    for (auto line = first; line <= last; ++line) {
+        const auto pos = LineStart(line);
+        auto item = NoteQu::paragraphAt(rich.state, pos);
+        if (change.levelDelta && item.kind) {
+            if (change.levelDelta < 0 && !item.level)
+                NoteQu::mergeBlock(item, {}, NoteQu::List);
+            else
+                item.level = std::clamp(item.level + change.levelDelta, 0, 8);
+            if (item.ancestors.size()>static_cast<size_t>(item.level))
+                item.ancestors.resize(item.level);
+        } else {
+            NoteQu::mergeBlock(item, change.value, change.fields);
+            if ((change.fields & NoteQu::List) && line != first) item.restart = false;
+        }
+        if (item == NoteQu::ParagraphStyle{}) blocks.erase(pos);
+        else blocks[pos] = item;
+    }
+    if (before.blocks == blocks) return false;
+    ++rich.revision;
+    RecordRichChange(std::move(before));
+    return true;
 }
 
 bool Document::ApplyRichFormat(const NoteQu::Change& change) {
     CheckReadOnly();
-    if (change.fields > NoteQu::All || change.value.mask > NoteQu::All || change.value.family.size()>256 || change.value.size<600 || change.value.size>9600) return false;
-    if (cb.IsReadOnly() || change.start < 0 || change.end > LengthNoExcept() || change.end <= change.start) return false;
-    NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links};
+    if (change.fields > NoteQu::All || !NoteQu::validFormat(change.value)) return false;
+    if (cb.IsReadOnly() || change.start < 0 || change.end > LengthNoExcept() || change.end <= change.start ||
+        MovePositionOutsideChar(static_cast<Sci::Position>(change.start), 1, true) != change.start ||
+        MovePositionOutsideChar(static_cast<Sci::Position>(change.end), 1, true) != change.end) return false;
+    NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links, rich.state.blocks};
     if (!rich.apply(change)) return false;
     RecordRichChange(std::move(before));
     return true;
@@ -1520,7 +1560,7 @@ bool Document::ApplyRichLink(const NoteQu::Link &link) {
         MovePositionOutsideChar(static_cast<Sci::Position>(link.start), 1, true) != link.start ||
         MovePositionOutsideChar(static_cast<Sci::Position>(link.end), 1, true) != link.end)
         return false;
-    NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links};
+    NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links, rich.state.blocks};
     if (!rich.applyLink(link))
         return false;
     RecordRichChange(std::move(before));
@@ -1540,10 +1580,13 @@ void Document::RecordRichChange(NoteQu::Formatting::Snapshot before) {
 }
 
 bool Document::RestoreRichFormat(const NoteQu::Restore& restore) {
-    if (restore.state.formats.empty()) return false;
+    if (restore.state.formats.empty() || restore.state.formats.front()!=NoteQu::Format{}) return false;
+    for (const auto &f : restore.state.formats) if (!NoteQu::validFormat(f)) return false;
     Sci::Position previous = 0;
     for (const auto& r : restore.state.runs) {
-        if (r.start < previous || r.end <= r.start || r.end > LengthNoExcept() || r.style >= restore.state.formats.size()) return false;
+        if (r.start < previous || r.end <= r.start || r.end > LengthNoExcept() || r.style >= restore.state.formats.size() ||
+            MovePositionOutsideChar(static_cast<Sci::Position>(r.start), 1, true) != r.start ||
+            MovePositionOutsideChar(static_cast<Sci::Position>(r.end), 1, true) != r.end) return false;
         previous = r.end;
     }
     NoteQu::Position previousLinkEnd = 0;
@@ -1554,6 +1597,10 @@ bool Document::RestoreRichFormat(const NoteQu::Restore& restore) {
             !NoteQu::validLinkTarget(link.target)) return false;
         previousLinkEnd = link.end;
     }
+    for (const auto &[offset, paragraph] : restore.state.blocks) {
+        if (offset < 0 || offset > LengthNoExcept() || !NoteQu::validParagraph(paragraph) ||
+            LineStartPosition(offset) != offset) return false;
+    }
     if (restore.undoable) {
         if (cb.IsReadOnly()) return false;
         cb.BeginUndoAction();
@@ -1561,9 +1608,10 @@ bool Document::RestoreRichFormat(const NoteQu::Restore& restore) {
         for (const auto& r : restore.state.runs) {
             NoteQu::Change c; c.start=r.start;c.end=r.end;c.value=restore.state.formats[r.style];ApplyRichFormat(c);
         }
-        if (rich.state.links != restore.state.links) {
-            NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links};
+        if (rich.state.links != restore.state.links || rich.state.blocks != restore.state.blocks) {
+            NoteQu::Formatting::Snapshot before{rich.state.runs, rich.state.links, rich.state.blocks};
             rich.state.links = restore.state.links;
+            rich.state.blocks = restore.state.blocks;
             ++rich.revision;
             RecordRichChange(std::move(before));
         }
@@ -1574,6 +1622,29 @@ bool Document::RestoreRichFormat(const NoteQu::Restore& restore) {
         RichChanged();
     }
     return true;
+}
+
+// A newly formed CRLF is indivisible. Give the LF the same formatting as the CR.
+static void JoinRichCrLf(NoteQu::Formatting &rich, Sci::Position boundary) {
+    const auto join = [boundary](auto &spans) {
+        auto span = std::lower_bound(spans.begin(), spans.end(), boundary,
+            [](const auto &item, auto position) { return item.end < position; });
+        bool changed = false;
+        if (span != spans.end() && span->end == boundary) {
+            ++span->end;
+            ++span;
+            changed = true;
+        }
+        if (span != spans.end() && span->start == boundary) {
+            if (++span->start == span->end)
+                spans.erase(span);
+            changed = true;
+        }
+        return changed;
+    };
+    const bool runsChanged = join(rich.state.runs);
+    if (join(rich.state.links) || runsChanged)
+        ++rich.revision;
 }
 
 bool Document::DeleteChars(Sci::Position pos, Sci::Position len) {
@@ -1602,8 +1673,20 @@ bool Document::DeleteChars(Sci::Position pos, Sci::Position len) {
 		const bool startSavePoint = cb.IsSavePoint();
 		bool startSequence = false;
 		rich.checkpoint(cb.UndoCurrent(), true);
+		const bool splitCrLf = IsCrLf(pos-1);
+		const auto following = splitCrLf ? NoteQu::paragraphAt(rich.state, pos+1) : NoteQu::ParagraphStyle{};
 		const char *text = cb.DeleteChars(pos, len, startSequence);
-		rich.erase(pos, len); rich.checkpoint(cb.UndoCurrent());
+		rich.erase(pos, len);
+		const bool joinedCrLf = IsCrLf(pos-1);
+		if (joinedCrLf) {
+			if (rich.state.blocks.erase(pos))
+				++rich.revision;
+			JoinRichCrLf(rich, pos);
+		} else if (splitCrLf && following != NoteQu::ParagraphStyle{}) {
+			rich.state.blocks[pos] = following;
+			++rich.revision;
+		}
+		rich.checkpointText(cb.UndoCurrent(),pos,-len,prevLinesTotal!=LinesTotal() || splitCrLf || joinedCrLf);
 		if (startSavePoint && cb.IsCollectingUndo())
 			NotifySavePoint(false);
 		if ((pos < LengthNoExcept()) || (pos == 0))
@@ -1665,8 +1748,26 @@ Sci::Position Document::InsertString(Sci::Position position, const char *s, Sci:
 	const bool startSavePoint = cb.IsSavePoint();
 	bool startSequence = false;
 	rich.checkpoint(cb.UndoCurrent(), true);
-	const char *text = cb.InsertString(position, s, insertLength, startSequence);
-	rich.insert(position, insertLength);
+    const auto priorLine = SciLineFromPosition(position);
+    auto inheritedBlock = NoteQu::paragraphAt(rich.state, LineStart(priorLine));
+    const char *text = cb.InsertString(position, s, insertLength, startSequence);
+    rich.insert(position, insertLength);
+    const bool startsWithLf = IsCrLf(position-1);
+    const bool endsWithCr = IsCrLf(position+insertLength-1);
+    if (startsWithLf) {
+        auto block = rich.state.blocks.extract(position);
+        if (block) {
+            block.key() = position+1;
+            rich.state.blocks.insert(std::move(block));
+            ++rich.revision;
+        }
+    }
+    if (inheritedBlock != NoteQu::ParagraphStyle{} && LinesTotal() > prevLinesTotal) {
+        inheritedBlock.restart = false;
+        for (Sci::Line n=1; n <= LinesTotal()-prevLinesTotal; ++n)
+            rich.state.blocks[LineStart(priorLine+n)] = inheritedBlock;
+        ++rich.revision;
+    }
     // Include the chosen typing style in the text edit's existing undo record.
     if (typingFormat) {
         NoteQu::Change change;
@@ -1674,7 +1775,11 @@ Sci::Position Document::InsertString(Sci::Position position, const char *s, Sci:
         change.value = *typingFormat;
         rich.apply(change);
     }
-    rich.checkpoint(cb.UndoCurrent());
+    if (startsWithLf)
+        JoinRichCrLf(rich, position);
+    if (endsWithCr)
+        JoinRichCrLf(rich, position+insertLength);
+    rich.checkpointText(cb.UndoCurrent(),position,insertLength,prevLinesTotal!=LinesTotal() || startsWithLf || endsWithCr);
 	if (startSavePoint && cb.IsCollectingUndo())
 		NotifySavePoint(false);
 	ModifiedAt(position);

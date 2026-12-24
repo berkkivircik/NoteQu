@@ -12,6 +12,8 @@
 #ifndef EDITOR_H
 #define EDITOR_H
 
+#include "NoteQuEditing.h"
+
 namespace Scintilla::Internal {
 
 /**
@@ -72,6 +74,7 @@ class SelectionText {
 	std::string s;
 public:
 	NoteQu::State richSelection;
+	bool firstComplete = false, lastComplete = false;
 	bool rectangular;
 	bool lineCopy;
 	int codePage;
@@ -81,6 +84,8 @@ public:
 		s.clear();
 		richSelection.runs.clear();
 		richSelection.links.clear();
+		richSelection.blocks.clear();
+		firstComplete = lastComplete = false;
 		rectangular = false;
 		lineCopy = false;
 		codePage = 0;
@@ -89,6 +94,7 @@ public:
 	void Copy(const std::string &s_, int codePage_, Scintilla::CharacterSet characterSet_, bool rectangular_, bool lineCopy_) {
 		s = s_;
 		richSelection = NoteQu::State{};
+		firstComplete = lastComplete = false;
 		codePage = codePage_;
 		characterSet = characterSet_;
 		rectangular = rectangular_;
@@ -98,6 +104,8 @@ public:
 	void Copy(const SelectionText &other) {
 		Copy(other.s, other.codePage, other.characterSet, other.rectangular, other.lineCopy);
 		richSelection = other.richSelection;
+		firstComplete = other.firstComplete;
+		lastComplete = other.lastComplete;
 	}
 	const char *Data() const noexcept {
 		return s.c_str();
@@ -338,7 +346,7 @@ protected:	// ScintillaBase subclass needs access to much of Editor
 	Point GetVisibleOriginInMain() const override;
 	PointDocument DocumentPointFromView(Point ptView) const;  // Convert a point from view space to document
 	Sci::Line TopLineOfMain() const noexcept final;   // Return the line at Main's y coordinate 0
-	virtual Point ClientSize() const;
+	Point ClientSize() const override;
 	virtual PRectangle GetClientRectangle() const;
 	virtual PRectangle GetClientDrawingRectangle();
 	PRectangle GetTextRectangle() const;
@@ -462,6 +470,13 @@ protected:	// ScintillaBase subclass needs access to much of Editor
 	virtual void InsertCharacter(std::string_view sv, Scintilla::CharacterSource charSource);
 	void ClearSelectionRange(SelectionRange &range);
 	void ClearBeforeTentativeStart();
+	bool clipboardPublished = false;
+	NoteQu::PastePolicy pastePolicy;
+	std::optional<NoteQu::PasteReceipt> receipt;
+	bool PasteFragment(NoteQu::Fragment fragment, bool explicitSource=false);
+	bool ApplyFragment(NoteQu::PasteReceipt captured, const NoteQu::PastePolicy &policy, bool replace);
+	unsigned LastPaste() noexcept;
+	void CopyFragment(SelectionText *ss, Sci::Position start, Sci::Position end);
 	void InsertPaste(std::string_view text);
 	[[deprecated]] void InsertPaste(const char *text, Sci::Position len);
 	enum class PasteShape { stream=0, rectangular = 1, line = 2 };

@@ -668,6 +668,7 @@ SelectionRange Editor::LineSelectionRange(SelectionPosition currentPos_, Selecti
 }
 
 void Editor::SetSelection(SelectionPosition currentPos_, SelectionPosition anchor_) {
+    if (receipt && (currentPos_.Position() != receipt->end || anchor_!=currentPos_)) receipt.reset();
     if (currentPos_.Position() != typingPosition) pendingTypingFormat.reset();
 	currentPos_ = ClampPositionIntoDocument(currentPos_);
 	anchor_ = ClampPositionIntoDocument(anchor_);
@@ -697,6 +698,7 @@ void Editor::SetSelection(Sci::Position currentPos_, Sci::Position anchor_) {
 
 // Just move the caret on the main selection
 void Editor::SetSelection(SelectionPosition currentPos_) {
+    if (receipt && currentPos_.Position() != receipt->end) receipt.reset();
     if (currentPos_.Position() != typingPosition) pendingTypingFormat.reset();
 	currentPos_ = ClampPositionIntoDocument(currentPos_);
 	const Sci::Line currentLine = pdoc->SciLineFromPosition(currentPos_.Position());
@@ -724,6 +726,7 @@ void Editor::SetSelection(SelectionPosition currentPos_) {
 }
 
 void Editor::SetEmptySelection(SelectionPosition currentPos_) {
+    if (receipt && currentPos_.Position() != receipt->end) receipt.reset();
     if (currentPos_.Position() != typingPosition) pendingTypingFormat.reset();
 	const Sci::Line currentLine = pdoc->SciLineFromPosition(currentPos_.Position());
 	SelectionRange rangeNew(ClampPositionIntoDocument(currentPos_));
@@ -2265,6 +2268,69 @@ void Editor::ClearBeforeTentativeStart() {
 	}
 }
 
+namespace {
+// Controls in the same UI thread share a paste generation. A paste in
+// another pane supersedes the previous pane's temporary options.
+thread_local unsigned pasteGeneration = 0;
+}
+
+unsigned Editor::LastPaste() noexcept {
+    if (receipt && (receipt->token != pasteGeneration || receipt->revision != pdoc->rich.revision ||
+        sel.Count()!=1 || !sel.Empty() || sel.MainCaret()!=receipt->end)) receipt.reset();
+    return receipt ? receipt->token : 0;
+}
+
+bool Editor::PasteFragment(NoteQu::Fragment fragment, bool explicitSource) {
+    if (fragment.text.empty() || pdoc->IsReadOnly() || sel.Count()!=1 ||
+        sel.IsRectangular() || SelectionContainsProtected()) return false;
+    NoteQu::PasteReceipt captured;
+    captured.source=std::move(fragment);
+    captured.start=sel.RangeMain().Start().Position();
+    captured.end=sel.RangeMain().End().Position();
+    auto &dest=captured.destination;
+    const auto *pending=TypingFormat();
+    dest.typing=pending ? *pending : InsertionFormat(captured.start);
+    const auto first=pdoc->LineStartPosition(captured.start);
+    dest.startsLine=first==captured.start;
+    dest.endsLine=captured.end==pdoc->LineEnd(pdoc->SciLineFromPosition(captured.end));
+    dest.paragraph=NoteQu::paragraphAt(pdoc->rich.state,first);
+    dest.trailing=NoteQu::paragraphAt(pdoc->rich.state,pdoc->LineStartPosition(captured.end));
+    for (const auto &entry : pdoc->rich.state.blocks)
+        if (entry.second.listId>=dest.firstListId && entry.second.listId<INT32_MAX)
+            dest.firstListId=entry.second.listId+1;
+    return ApplyFragment(std::move(captured),explicitSource ? NoteQu::PastePolicy{} : pastePolicy,false);
+}
+
+bool Editor::ApplyFragment(NoteQu::PasteReceipt captured, const NoteQu::PastePolicy &policy, bool replace) {
+    if (pdoc->IsReadOnly() || !NoteQu::validPolicy(policy) ||
+        RangeContainsProtected(captured.start,captured.end)) return false;
+    const auto fragment=NoteQu::adapt(captured.source,captured.destination,policy);
+    if (fragment.text.empty()) return false;
+    receipt.reset();
+    UndoGroup group(pdoc);
+    if (replace) SetSelection(captured.end,captured.start);
+    ClearSelection();
+    const auto pos=RealizeVirtualSpace(sel.Start()).Position();
+    const auto length=pdoc->InsertString(pos,fragment.text);
+    if (!length) return false;
+    captured.start=pos;
+    captured.end=pos+length;
+    SetEmptySelection(captured.end);
+    if (static_cast<size_t>(length)==fragment.text.size())
+        pdoc->ApplyPastedFormat(pos,captured.end,fragment.state);
+    EnsureCaretVisible();
+    Redraw();
+    if (!++pasteGeneration) ++pasteGeneration;
+    if (static_cast<size_t>(length)==fragment.text.size() && NoteQu::hasUserFormatting(captured.source.state)) {
+        captured.token=pasteGeneration;
+        captured.active=policy;
+        captured.revision=pdoc->rich.revision;
+        receipt=std::move(captured);
+        ContainerNeedsUpdate(Update::Selection);
+    }
+    return true;
+}
+
 void Editor::InsertPaste(std::string_view text) {
 	if (multiPasteMode == MultiPaste::Once) {
 		SelectionPosition selStart = sel.Start();
@@ -2387,8 +2453,9 @@ void Editor::CutAllowLine() {
 		if (!pdoc->IsReadOnly()) {
 			SelectionText selectedText;
 			if (CopyLineRange(&selectedText, false)) {
+				clipboardPublished = false;
 				CopyToClipboard(selectedText);
-				LineDelete();
+				if (clipboardPublished) LineDelete();
 			}
 		}
 	} else {
@@ -2399,8 +2466,9 @@ void Editor::CutAllowLine() {
 void Editor::Cut() {
 	pdoc->CheckReadOnly();
 	if (!pdoc->IsReadOnly() && !SelectionContainsProtected()) {
+		clipboardPublished = false;
 		Copy();
-		ClearSelection();
+		if (clipboardPublished) ClearSelection();
 	}
 }
 
@@ -2865,9 +2933,16 @@ constexpr Sci::Position MovePositionForDeletion(Sci::Position position, Sci::Pos
 }
 
 void Editor::NotifyModified(Document *, DocModification mh, void *) {
+    if (mh.token == 0x4e505046 && FlagSet(mh.modificationType, ModificationFlags::ChangeStyle)) {
+        receipt.reset();
+        NeedWrapping();
+        view.llc.Invalidate(LineLayout::ValidLevel::invalid);
+    }
 	ContainerNeedsUpdate(Update::Content);
 	if (FlagSet(mh.modificationType, ModificationFlags::InsertText | ModificationFlags::DeleteText)) {
+		receipt.reset();
 		ContainerNeedsUpdate(Update::Text);
+		InvalidateTextMetrics(mh.position, mh.linesAdded);
 		updateTextStart = updateTextStart == InvalidPosition ? mh.position : std::min(updateTextStart, mh.position);
 	}
 	if (mh.linesAdded != 0) {
@@ -3404,6 +3479,15 @@ void Editor::CancelModes() {
 }
 
 void Editor::NewLine() {
+    if (sel.Count()==1 && sel.Empty() && !pdoc->IsReadOnly()) {
+        const auto pos = sel.MainCaret();
+        const auto line = pdoc->SciLineFromPosition(pos);
+        if (pdoc->LineStart(line)==pdoc->LineEnd(line) &&
+            NoteQu::paragraphAt(pdoc->rich.state, pos).kind) {
+            pdoc->ApplyBlockChange({pos, pos, {}, 0, -1});
+            return;
+        }
+    }
 	InvalidateWholeSelection();
 	if (sel.IsRectangular() || !additionalSelectionTyping) {
 		// Remove non-main ranges
@@ -4004,6 +4088,12 @@ int Editor::DelWordOrLine(Message iMessage) {
 }
 
 int Editor::KeyCommand(Message iMessage) {
+    if ((iMessage == Message::Tab || iMessage == Message::BackTab) && sel.Count()==1 &&
+        NoteQu::paragraphAt(pdoc->rich.state,pdoc->LineStartPosition(sel.Start().Position())).kind) {
+        pdoc->ApplyBlockChange({sel.Start().Position(),sel.RangeMain().End().Position(),{},0,
+            iMessage == Message::Tab ? 1 : -1});
+        return 0;
+    }
 	switch (iMessage) {
 	case Message::LineDown:
 		CursorUpOrDown(1, Selection::SelTypes::none);
@@ -4564,6 +4654,7 @@ bool Editor::CopyLineRange(SelectionText *ss, bool allowProtected) {
 		text.append(pdoc->EOLString());
 		ss->Copy(text, pdoc->dbcsCodePage,
 			vs.styles[StyleDefault].characterSet, false, true);
+		CopyFragment(ss, start, end);
 		return true;
 	}
 	return false;
@@ -4591,14 +4682,44 @@ void Editor::CopySelectionRange(SelectionText *ss, bool allowLineCopy) {
 			vs.styles[StyleDefault].characterSet, rangesInOrder.size() > 1, sel.selType == Selection::SelTypes::lines);
 		if (rangesInOrder.size() == 1) {
 			auto start=rangesInOrder[0].Start().Position(), end=rangesInOrder[0].End().Position();
-			ss->richSelection.formats=pdoc->rich.state.formats;
-			for(auto r:pdoc->rich.state.runs) {r.start=std::max<NoteQu::Position>(r.start,start);r.end=std::min<NoteQu::Position>(r.end,end);if(r.end>r.start){r.start-=start;r.end-=start;ss->richSelection.runs.push_back(r);}}
-            for (const auto &link : pdoc->rich.state.links) {
-                const auto a = std::max<NoteQu::Position>(start, link.start);
-                const auto b = std::min<NoteQu::Position>(end, link.end);
-                if (a < b)
-                    ss->richSelection.links.push_back({a - start, b - start, link.target});
-            }
+			CopyFragment(ss, start, end);
+		}
+	}
+}
+
+void Editor::CopyFragment(SelectionText *ss, Sci::Position start, Sci::Position end) {
+	const auto &source = pdoc->rich.state;
+	auto &target = ss->richSelection;
+	ss->firstComplete = start == pdoc->LineStart(pdoc->SciLineFromPosition(start));
+	const auto last = pdoc->SciLineFromPosition(end);
+	ss->lastComplete = end == pdoc->LineStart(last) || end >= pdoc->LineEnd(last);
+	target.formats = source.formats;
+	for (const auto &run : source.runs) {
+		const auto a = std::max<NoteQu::Position>(start, run.start);
+		const auto b = std::min<NoteQu::Position>(end, run.end);
+		if (a < b) target.runs.push_back({a-start, b-start, run.style});
+	}
+	for (const auto &link : source.links) {
+		const auto a = std::max<NoteQu::Position>(start, link.start);
+		const auto b = std::min<NoteQu::Position>(end, link.end);
+		if (a < b) target.links.push_back({a-start, b-start, link.target});
+	}
+	std::map<int, NoteQu::ListSequence> sequences;
+	std::map<int, std::array<bool, 9>> copied;
+	for (const auto &[pos, style] : source.blocks) {
+		if (pos >= end) break;
+		auto &sequence = sequences[style.listId];
+		if (style.kind) sequence.next(style);
+		if (pos < start || end < pdoc->LineEnd(pdoc->SciLineFromPosition(pos))) continue;
+		auto &block = target.blocks[pos-start] = style;
+		if (style.kind && !copied[style.listId][style.level]) {
+			block.start = sequence.counter[style.level];
+			if (style.kind==3 && style.level && !copied[style.listId][0]) {
+				block.ancestors.clear();
+				for (int parent=0; parent<style.level; ++parent)
+					block.ancestors.push_back(std::max(1,sequence.counter[parent]));
+			}
+			copied[style.listId][style.level] = true;
 		}
 	}
 }
@@ -4610,6 +4731,7 @@ void Editor::CopyRangeToClipboard(Sci::Position start, Sci::Position end) {
 	std::string text = RangeText(start, end);
 	selectedText.Copy(text,
 		pdoc->dbcsCodePage, vs.styles[StyleDefault].characterSet, false, false);
+	CopyFragment(&selectedText, start, end);
 	CopyToClipboard(selectedText);
 }
 
@@ -5644,6 +5766,7 @@ void Editor::SetAnnotationHeights(Sci::Line start, Sci::Line end) {
 }
 
 void Editor::SetDocPointer(Document *document) {
+    receipt.reset();
 	//Platform::DebugPrintf("** %x setdoc to %x\n", pdoc, document);
 	pdoc->RemoveWatcher(this, nullptr);
 	pdoc->Release();
@@ -6374,6 +6497,47 @@ sptr_t Editor::BytesResult(Scintilla::sptr_t lParam, std::string_view sv) noexce
 
 sptr_t Editor::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
     switch (static_cast<unsigned>(iMessage)) {
+    case NoteQu::SetPastePolicy: {
+        const auto *policy=reinterpret_cast<const NoteQu::PastePolicy *>(lParam);
+        if (!policy || !NoteQu::validPolicy(*policy)) return 0;
+        pastePolicy=*policy;
+        return 1;
+    }
+    case NoteQu::InsertFragment: {
+        const auto *fragment=reinterpret_cast<const NoteQu::Fragment *>(lParam);
+        return fragment && PasteFragment(*fragment);
+    }
+    case NoteQu::GetLastPaste: return LastPaste();
+    case NoteQu::DismissPaste: receipt.reset(); return 1;
+    case NoteQu::ReapplyPaste: {
+        const auto *policy=reinterpret_cast<const NoteQu::PastePolicy *>(lParam);
+        if (!policy || !LastPaste() || !NoteQu::validPolicy(*policy) || pdoc->IsReadOnly()) return 0;
+        if (*policy==receipt->active) return 1;
+        return ApplyFragment(std::move(*receipt),*policy,true);
+    }
+    case NoteQu::ResetPaste: {
+        const auto *fields=reinterpret_cast<const NoteQu::Fields *>(lParam);
+        if (!fields || !LastPaste() || pdoc->IsReadOnly()) return 0;
+        const auto start=receipt->start, end=receipt->end;
+        UndoGroup group(pdoc);
+        bool changed=fields->characters && pdoc->ApplyRichFormat({start,end,{},fields->characters});
+        const auto first=pdoc->LineStartPosition(start)==start ? start :
+            pdoc->LineStart(pdoc->SciLineFromPosition(start)+1);
+        const auto last=end==pdoc->LineEnd(pdoc->SciLineFromPosition(end)) ? end : pdoc->LineStartPosition(end);
+        if (fields->paragraphs && first<last)
+            changed |= pdoc->ApplyBlockChange({first,last,{},fields->paragraphs});
+        return changed;
+    }
+    case NoteQu::GetBlock: {
+        auto *block = reinterpret_cast<NoteQu::ParagraphStyle *>(lParam);
+        if (!block || wParam > static_cast<uptr_t>(pdoc->Length())) return 0;
+        *block = NoteQu::paragraphAt(pdoc->rich.state, pdoc->LineStartPosition(static_cast<Sci::Position>(wParam)));
+        return 1;
+    }
+    case NoteQu::ApplyBlock: {
+        const auto *change = reinterpret_cast<const NoteQu::BlockChange *>(lParam);
+        return change && pdoc->ApplyBlockChange(*change);
+    }
     case NoteQu::GetFormat: {
         auto* q=reinterpret_cast<NoteQu::SelectionFormat*>(lParam); if(!q) return 0;
         if (q->start == q->end) {
@@ -6388,11 +6552,11 @@ sptr_t Editor::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
         if (!c || pdoc->IsReadOnly()) return 0;
         if (c->start == c->end) {
             if (sel.Count() != 1 || !sel.Empty() || c->start != sel.MainCaret() ||
-                c->fields > NoteQu::All || c->value.mask > NoteQu::All ||
-                c->value.family.size() > 256 || c->value.size < 600 || c->value.size > 9600) return 0;
+                c->fields > NoteQu::All || !NoteQu::validFormat(c->value)) return 0;
             const auto *chosen = TypingFormat();
             auto format = chosen ? *chosen : InsertionFormat(c->start);
             format.merge(c->value, c->fields);
+            receipt.reset();
             pendingTypingFormat = std::move(format);
             typingPosition = c->start; typingDocument = pdoc;
             ContainerNeedsUpdate(Update::Selection);
@@ -6401,6 +6565,8 @@ sptr_t Editor::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
         pendingTypingFormat.reset();
         return pdoc->ApplyRichFormat(*c);
     }
+    case NoteQu::HasFormatting:
+        return NoteQu::hasUserFormatting(pdoc->rich.state);
     case NoteQu::HasLinks:
         return !pdoc->rich.state.links.empty();
     case NoteQu::GetLink:

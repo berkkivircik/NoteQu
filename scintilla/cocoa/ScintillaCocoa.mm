@@ -1089,7 +1089,7 @@ bool ScintillaCocoa::CanPaste() {
 
 	NSPasteboard *board = NSPasteboard.generalPasteboard;
 	return [board availableTypeFromArray:@[ScintillaRecPboardType, NSPasteboardTypeString,
-		NSPasteboardTypeHTML, NSPasteboardTypeRTF]] != nil;
+		NSPasteboardTypeHTML, NSPasteboardTypeRTF, NoteQu::MacClipboard::nativeType]] != nil;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -1104,61 +1104,31 @@ void ScintillaCocoa::Paste() {
  * Pastes data from the paste board into the editor.
  */
 bool ScintillaCocoa::Paste(bool forceRectangular, bool rtfOnly) {
-	if (pdoc->IsReadOnly())
+	if (!Editor::CanPaste())
 		return false;
 	NSPasteboard *board = NSPasteboard.generalPasteboard;
+	const bool rectangle = forceRectangular || (!rtfOnly && [board.types containsObject:ScintillaRecPboardType]);
+	const bool stream = !rectangle && sel.Count() == 1 && !sel.IsRectangular();
+	if (stream && IsUnicodeMode()) {
+		NoteQu::ClipboardData data;
+		if (!NoteQu::MacClipboard::snapshot(board,data,rtfOnly))
+			return false;
+		auto fragment = NoteQu::importFragment(data);
+		if (!fragment)
+			return false;
+		if (convertPastes && !NoteQu::convertFragment(*fragment,[&](std::string_view part) {
+			return Document::TransformLineEnds(part,pdoc->eolMode);
+		}))
+			return false;
+		return PasteFragment(std::move(*fragment), rtfOnly);
+	}
 	SelectionText selectedText;
-	bool native = false;
-	if (!rtfOnly)
-		GetPasteboardData(board, &selectedText, &native);
-	if (forceRectangular)
-		selectedText.rectangular = true;
-
-	const bool stream = !selectedText.rectangular && sel.Count() == 1 && !sel.IsRectangular();
-	if (!native && stream && IsUnicodeMode() && selectedText.Length() <= NoteQu::ClipboardImport::maxBytes) {
-		std::string text(selectedText.AsView());
-		NoteQu::State imported;
-		if ((!rtfOnly && NoteQu::ClipboardImport::readHTML(board, text, imported)) ||
-				NoteQu::ClipboardImport::readRTF(board, text, imported)) {
-			if (selectedText.Empty())
-				selectedText.Copy(text, pdoc->dbcsCodePage, vs.styles[StyleDefault].characterSet, false, false);
-			selectedText.richSelection = std::move(imported);
-		}
-	}
-	if (selectedText.Empty())
+	if (rtfOnly || !GetPasteboardData(board,&selectedText) || selectedText.Empty())
 		return false;
-
-	const auto text = selectedText.AsView();
-	auto &state = selectedText.richSelection;
-	if (stream && convertPastes) {
-		// Remap sorted, disjoint ranges once per list, including link-only labels.
-		auto convert = [&](auto &ranges) {
-			size_t cursor = 0;
-			NoteQu::Position bytes = 0;
-			auto advance = [&](NoteQu::Position &offset) {
-				const auto next = static_cast<size_t>(offset);
-				bytes += Document::TransformLineEnds(text.substr(cursor, next-cursor), pdoc->eolMode).size();
-				cursor = next;
-				offset = bytes;
-			};
-			for (auto &range : ranges) {
-				advance(range.start);
-				advance(range.end);
-			}
-		};
-		convert(state.runs);
-		convert(state.links);
-	}
 	{
 		UndoGroup ug(pdoc);
 		ClearSelection(false);
-		const auto start = sel.MainCaret();
-		InsertPasteShape(text, selectedText.rectangular ? PasteShape::rectangular : PasteShape::stream);
-		if (stream) {
-			const auto length = convertPastes ? Document::TransformLineEnds(text, pdoc->eolMode).size() : text.size();
-			if (sel.MainCaret() - start == static_cast<Sci::Position>(length))
-				pdoc->ApplyPastedFormat(start, sel.MainCaret(), state);
-		}
+		InsertPasteShape(selectedText.AsView(),rectangle ? PasteShape::rectangular : PasteShape::stream);
 	}
 	Redraw();
 	EnsureCaretVisible();
@@ -1491,7 +1461,7 @@ void ScintillaCocoa::StartDrag() {
 			rcSel.right = client.right;
 		}
 		rcSel.top = ptStart.y;
-		rcSel.bottom = ptEnd.y + vs.lineHeight;
+		rcSel.bottom = ptEnd.y + MetricsForLine(endLine).height;
 		if (rcSel.bottom > client.bottom) {
 			rcSel.bottom = client.bottom;
 		}
@@ -1508,7 +1478,7 @@ void ScintillaCocoa::StartDrag() {
 			if (pt.x < rcSel.left || rcSel.left < 0) rcSel.left = pt.x;
 			if (pt.y < rcSel.top || rcSel.top < 0) rcSel.top = pt.y;
 			pt = LocationFromPosition(endPos); // top right of line selection
-			pt.y += vs.lineHeight; // get to the bottom of the line
+			pt.y += MetricsForLine(l).height; // get to the bottom of the line
 			if (pt.x > rcSel.right || rcSel.right < 0) {
 				if (pt.x > client.right)
 					rcSel.right = client.right;
@@ -1707,8 +1677,17 @@ bool ScintillaCocoa::PerformDragOperation(id <NSDraggingInfo> info) {
 //--------------------------------------------------------------------------------------------------
 
 void ScintillaCocoa::SetPasteboardData(NSPasteboard *board, const SelectionText &selectedText) {
-	if (selectedText.Length() == 0)
+	clipboardPublished = false;
+	if (selectedText.Empty())
 		return;
+	if (!selectedText.rectangular && selectedText.codePage == SC_CP_UTF8) {
+		const NoteQu::Fragment fragment{std::string(selectedText.AsView()),selectedText.richSelection,
+			selectedText.firstComplete,selectedText.lastComplete};
+		if (const auto data = NoteQu::exportFragment(fragment)) {
+			clipboardPublished = NoteQu::MacClipboard::write(board,*data,NoteQu::hasUserFormatting(fragment.state));
+			return;
+		}
+	}
 
 	CFStringEncoding encoding = EncodingFromCharacterSet(selectedText.codePage == SC_CP_UTF8,
 				    selectedText.characterSet);
@@ -1727,16 +1706,8 @@ void ScintillaCocoa::SetPasteboardData(NSPasteboard *board, const SelectionText 
 		[board setString: (__bridge NSString *)cfsVal forType: ScintillaRecPboardType];
 	}
 
-	[board setString: (__bridge NSString *)cfsVal forType: NSPasteboardTypeString];
-	if (!selectedText.rectangular && selectedText.codePage == SC_CP_UTF8) {
-		const auto encoded = NoteQu::encode(selectedText.richSelection);
-		NSDictionary *payload = @{@"text": [NSData dataWithBytes:selectedText.Data() length:selectedText.Length()],
-			@"format": [NSData dataWithBytes:encoded.data() length:encoded.size()]};
-		NSData *data = [NSPropertyListSerialization dataWithPropertyList:payload
-			format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
-		[board addTypes:@[@"com.berkkivircik.notex.rich-text"] owner:nil];
-		[board setData:data forType:@"com.berkkivircik.notex.rich-text"];
-	}
+	clipboardPublished = [board setString:(__bridge NSString *)cfsVal forType:NSPasteboardTypeString] &&
+		!NoteQu::hasUserFormatting(selectedText.richSelection);
 
 	if (cfsVal)
 		CFRelease(cfsVal);
@@ -1777,22 +1748,8 @@ bool ScintillaCocoa::GetPasteboardData(NSPasteboard *board, SelectionText *selec
 
 			selectedText->Copy(dest, pdoc->dbcsCodePage,
 					   vs.styles[StyleDefault].characterSet, rectangular, false);
-			NSData *rich = [board dataForType:@"com.berkkivircik.notex.rich-text"];
-			if (!rectangular && IsUnicodeMode() && rich.length && rich.length <= 64 * 1024 * 1024) {
-				id payload = [NSPropertyListSerialization propertyListWithData:rich options:NSPropertyListImmutable format:nil error:nil];
-				if ([payload isKindOfClass:NSDictionary.class] && [payload[@"text"] isKindOfClass:NSData.class] &&
-					[payload[@"format"] isKindOfClass:NSData.class] &&
-					[payload[@"text"] isEqual:[NSData dataWithBytes:dest.data() length:dest.size()]]) {
-					NSData *format = payload[@"format"];
-					NoteQu::State decoded;
-					if (format.length && NoteQu::decode(std::string(static_cast<const char *>(format.bytes), format.length),
-							decoded, dest.size()) && NoteQu::ClipboardImport::validBoundaries(decoded, dest)) {
-						selectedText->richSelection = std::move(decoded);
-						if (native)
-							*native = true;
-					}
-				}
-			}
+			if (native)
+				*native = false;
 		}
 		return true;
 	}
@@ -1888,7 +1845,8 @@ NSRect ScintillaCocoa::FrameForRange(NSRange rangeCharacters) {
 		rect.size.width += 20;
 	}
 
-	rect.size.height += vs.lineHeight;
+	rect.size.height += MetricsForLine(pdoc->SciLineFromPosition(
+		static_cast<Sci::Position>(endsWithLineEnd ? rangeEnd - 1 : rangeEnd))).height;
 
 	// Adjust for margin and scroll
 	rect.origin.x = rect.origin.x - vs.textStart + vs.fixedColumnWidth;
@@ -2037,7 +1995,7 @@ void ScintillaCocoa::SetVerticalScrollPos() {
 	if (scrollView) {
 		NSClipView *clipView = scrollView.contentView;
 		NSRect contentRect = clipView.bounds;
-		[clipView scrollToPoint: NSMakePoint(contentRect.origin.x, topLine * vs.lineHeight)];
+		[clipView scrollToPoint: NSMakePoint(contentRect.origin.x, DisplayY(topLine))];
 		[scrollView reflectScrolledClipView: clipView];
 	}
 }
@@ -2094,12 +2052,15 @@ bool ScintillaCocoa::SetScrollingSize() {
 		enteredSetScrollingSize = true;
 		NSScrollView *scrollView = ScrollContainer();
 		const NSRect clipRect = scrollView.contentView.bounds;
-		CGFloat docHeight = pcs->LinesDisplayed() * vs.lineHeight;
-		if (!endAtLastLine)
-			docHeight += (int(scrollView.bounds.size.height / vs.lineHeight)-3) * vs.lineHeight;
-		// Allow extra space so that last scroll position places whole line at top
-		const int clipExtra = int(clipRect.size.height) % vs.lineHeight;
-		docHeight += clipExtra;
+		CGFloat docHeight = DisplayY(pcs->LinesDisplayed());
+		if (richLineMetrics.empty()) {
+			if (!endAtLastLine)
+				docHeight += (int(scrollView.bounds.size.height / vs.lineHeight)-3) * vs.lineHeight;
+			docHeight += int(clipRect.size.height) % vs.lineHeight;
+		} else {
+			// Permit the last scroll position to align a complete row at the top.
+			docHeight = std::max<CGFloat>(docHeight, DisplayY(MaxScrollPos()) + clipRect.size.height);
+		}
 		// Ensure all of clipRect covered by Scintilla drawing
 		if (docHeight < clipRect.size.height)
 			docHeight = clipRect.size.height;
@@ -2139,7 +2100,7 @@ void ScintillaCocoa::Resize() {
 void ScintillaCocoa::UpdateForScroll() {
 	Point ptOrigin = GetVisibleOriginInMain();
 	xOffset = static_cast<int>(ptOrigin.x);
-	Sci::Line newTop = std::min(static_cast<Sci::Line>(ptOrigin.y / vs.lineHeight), MaxScrollPos());
+	Sci::Line newTop = std::min(std::max<Sci::Line>(0, DisplayLineFromY(ptOrigin.y)), MaxScrollPos());
 	SetTopLine(newTop);
 }
 
@@ -2837,7 +2798,7 @@ void ScintillaCocoa::MoveFindIndicatorWithBounce(BOOL bounce) {
 					 WndProc(Message::PointXFromPosition, 0, layerFindIndicator.positionFind),
 					 WndProc(Message::PointYFromPosition, 0, layerFindIndicator.positionFind));
 		ptText.x = ptText.x - vs.fixedColumnWidth + xOffset;
-		ptText.y += topLine * vs.lineHeight;
+		ptText.y += DisplayY(topLine);
 		if (!layerFindIndicator.geometryFlipped) {
 			NSView *content = ContentView();
 			ptText.y = content.bounds.size.height - ptText.y;
