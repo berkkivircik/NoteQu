@@ -153,10 +153,16 @@
         NSString *companion=[path stringByAppendingString:@".notex"];NSData *sidecar=path.length&&!inMemory?[NSData dataWithContentsOfFile:companion]:nil;
         if(sidecar){NoteQu::State state;NSString *text=NXDecodeText(disk) ?: NXDecodeEncoding(disk,[first[@"encoding"] unsignedLongLongValue]);if(!text||!NXReadCompanion(sidecar,[text dataUsingEncoding:NSUTF8StringEncoding],state))reason=@"The formatting companion is invalid or belongs to different text.";}
         NSString *prefix=[NSString stringWithFormat:@"%04lu-",(unsigned long)(changed+skipped)];
-        if(!reason&&path.length&&!inMemory){if(!NXWrite(disk,[backup stringByAppendingPathComponent:[prefix stringByAppendingString:path.lastPathComponent]],&error)||(sidecar&&!NXWrite(sidecar,[backup stringByAppendingPathComponent:[[prefix stringByAppendingString:path.lastPathComponent] stringByAppendingString:@".notex"]],&error)))reason=error.localizedDescription;}
+        if(!reason&&path.length&&!inMemory) {
+            if (!NXWrite(disk,[backup stringByAppendingPathComponent:[prefix stringByAppendingString:path.lastPathComponent]],&error))
+                reason = error.localizedDescription;
+        }
         if(!reason&&path.length&&!inMemory){
             NSDictionary *attributes=[NSFileManager.defaultManager attributesOfItemAtPath:path error:&error];
-            [recovery addObject:@{@"path":path,@"backup":[prefix stringByAppendingString:path.lastPathComponent],@"hasCompanion":@(sidecar!=nil),@"permissions":attributes[NSFilePosixPermissions] ?: @0600}];
+            // Keep any matching historical metadata inside the private repair journal.
+            [recovery addObject:@{@"path":path, @"backup":[prefix stringByAppendingString:path.lastPathComponent],
+                @"hasCompanion":@(sidecar!=nil), @"legacyFormatting":[sidecar base64EncodedStringWithOptions:0] ?: @"",
+                @"permissions":attributes[NSFilePosixPermissions] ?: @0600}];
             NSData *journal=[NSJSONSerialization dataWithJSONObject:recovery options:NSJSONWritingPrettyPrinted error:&error];
             if(!journal||!NXWrite(journal,[backup stringByAppendingPathComponent:@"recovery.json"],&error))reason=error.localizedDescription ?: @"The recovery map could not be saved.";
         }
