@@ -2,10 +2,12 @@
 
 The native macOS edition uses AppKit, Cocoa Scintilla, the shared NoteQu formatting
 engine, and Lexilla. It does not use Wine, Rosetta, Electron, or a web view.
-Version 1.5.0 adds automatic lists, left-aligned wrapping tabs, a compact preferences
-window, and native equivalents for the Windows edition's editing and workbench
-commands. See FEATURE_PARITY.md and WINDOWS_COMMANDS.csv for the comparison,
-platform substitutions, and verification boundaries.
+
+In NoteQu 1.7.8, **Command+V** preserves text formatting when you paste from
+other apps. The editor also includes automatic lists, left-aligned wrapping tabs,
+a compact preferences window, and native equivalents for the Windows edition's
+editing and workbench commands. See FEATURE_PARITY.md and WINDOWS_COMMANDS.csv
+for the comparison, platform substitutions, and verification boundaries.
 
 ## Install
 
@@ -15,6 +17,24 @@ The DMG and ZIP contain the same application. The application is ad-hoc signed,
 not Apple Developer ID signed or notarized. If macOS blocks it, review the
 download source and use System Settings > Privacy & Security > Open Anyway.
 Do not disable Gatekeeper globally.
+
+## Paste with formatting
+
+Copy text from a website, Word, or Excel. In NoteQu, press **Command+V** or
+choose **Edit > Paste**. When the source app puts HTML or Rich Text Format (RTF)
+on the clipboard, NoteQu can preserve the following formatting and links.
+
+- Font family and size, including mixed fonts and sizes within a selection
+- Text colors, background colors, and highlights
+- Bold, italic, underline, and strikethrough
+- HTTP and HTTPS links, including the displayed text and destination
+
+When you paste from Excel, NoteQu keeps supported text formatting and separates
+cells with tabs and rows with line breaks. Cell borders, images, and page layout
+are omitted. Press **Command+Z** once to undo the text and formatting together.
+
+NoteQu pastes plain text when the source provides no formatting, when the
+formatting does not match the copied text, or when you paste at multiple cursors.
 
 ## Documents and updates
 
