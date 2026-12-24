@@ -93,6 +93,27 @@ bool equivalent(View source, View plain) {
 bool matchPlain(Fragment &fragment, View plain) {
 	if (plain.empty() || fragment.text == plain)
 		return true;
+	// Some RTF generators close their last paragraph with \par while
+	// omitting that terminator from the Unicode flavor. Clip this single
+	// sentinel before remapping spans. A trailing styled span must not
+	// create a zero-length transformation or discard the earlier styles.
+	if (!fragment.text.empty() && fragment.text.back()=='\n' && plain.back()!='\n' && plain.back()!='\r') {
+		fragment.text.pop_back();
+		if (!fragment.text.empty() && fragment.text.back()=='\r')
+			fragment.text.pop_back();
+		if (fragment.text.empty())
+			return false;
+		const auto end = static_cast<Position>(fragment.text.size());
+		auto clip = [end](auto &ranges) {
+			while (!ranges.empty() && ranges.back().start >= end)
+				ranges.pop_back();
+			if (!ranges.empty())
+				ranges.back().end = std::min(end, ranges.back().end);
+		};
+		clip(fragment.state.runs);
+		clip(fragment.state.links);
+		fragment.state.blocks.erase(fragment.state.blocks.upper_bound(end),fragment.state.blocks.end());
+	}
 	const bool lists = std::any_of(fragment.state.blocks.begin(), fragment.state.blocks.end(),
 		[](const auto &item) { return item.second.kind != 0; });
 	if (lists)

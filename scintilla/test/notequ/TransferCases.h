@@ -161,6 +161,12 @@ inline void testTransferCases() {
 	paste = importFragment(data);
 	check(paste && paste->text == "\xc4\xb0\xf0\x9f\x98\x80<a>\nScope", "nested_rtf_with_plain");
 	data = {};
+	data.rtf = R"({\rtf1\ansi\pard\qc\b Title\b0\par})";
+	data.plain = "Title";
+	paste = importFragment(data);
+	check(paste && paste->text == "Title" && paste->state.runs.size() == 1 && paste->state.runs.front().end == 5 &&
+		paste->state.formats.at(1).bold, "word_trailing_paragraph_sentinel");
+	data = {};
 	data.rtf = "{\\rtf1\\ansi\\ansicpg1254 \\'ddzmir \\u-10179?\\u-8704?}";
 	paste = importFragment(data);
 	check(paste && paste->text == "\xc4\xb0zmir \xf0\x9f\x98\x80", "rtf_cp1254_and_surrogate");
