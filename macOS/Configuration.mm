@@ -76,6 +76,14 @@ BOOL NXValidatePreferences(id value) {
     }
     for (NSString *key in @[@"useTabs", @"lineNumbers", @"whitespace", @"autoIndent", @"braceMatch", @"autoComplete",@"autoPairs",@"functionCompletion",@"parameterHints",@"nonPrinting", @"indentGuides", @"showEOL", @"highlightLine", @"wrap", @"dark"])
         if (value[key] && ![value[key] isKindOfClass:NSNumber.class]) return NO;
+    NSDictionary *pasteLimits = @{@"pasteMode":@4, @"rememberPasteFields":@1,
+        @"pasteCharacters":@(NoteQu::All), @"pasteBlocks":@(NoteQu::BlockFields), @"pasteLinks":@1};
+    for (NSString *key in pasteLimits) if (value[key]) {
+        id v = value[key];
+        if (![v isKindOfClass:NSNumber.class] || !std::isfinite([v doubleValue]) ||
+            [v doubleValue]!=[v integerValue] || [v integerValue]<0 ||
+            [v integerValue]>[pasteLimits[key] integerValue]) return NO;
+    }
     return value[@"fontSize"] && value[@"tabWidth"];
 }
 NSDictionary *NXLanguageForPath(NSDictionary *configuration, NSString *path) {

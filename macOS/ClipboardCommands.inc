@@ -8,7 +8,11 @@
     NSInteger action=[sender tag];ScintillaView *view=self.current.editor;
     NSResponder *responder=self.window.firstResponder;BOOL editor=responder==view||([responder isKindOfClass:NSView.class]&&[(NSView *)responder isDescendantOf:view]);
     if(!editor){SEL selector=action==0?@selector(cut:):action==1?@selector(copy:):@selector(paste:);if([responder respondsToSelector:selector])[NSApp sendAction:selector to:responder from:sender];else NSBeep();return;}
-    Send(view,action==0?SCI_CUT:action==1?SCI_COPY:SCI_PASTE);
+    if(action==2) {
+        auto policy=NXPastePolicy(self.preferences);
+        [self performPaste:policy choosingFields:policy.mode==NoteQu::PasteMode::Special &&
+             ![self.preferences[@"rememberPasteFields"] boolValue]];
+    } else Send(view,action==0?SCI_CUT:SCI_COPY);
     NSString *text=[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
     if(text.length&&[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]<=1024*1024){[self.clipboardHistory removeObject:text];[self.clipboardHistory insertObject:text atIndex:0];if(self.clipboardHistory.count>50)[self.clipboardHistory removeLastObject];}
 }

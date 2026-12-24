@@ -143,6 +143,88 @@ static NSMenuItem *FindMenuCommand(NSMenu *menu, SEL action, NSInteger tag) {
     Send(doc.editor, SCI_SETSEL, 0, Send(doc.editor, SCI_GETLENGTH)); [self copyFormat:nil];
     [self clearFormat:nil]; [self pasteFormat:nil];
     Check(State(doc.editor).formats[State(doc.editor).runs[0].style].bold, "copy and paste formatting restores bold style");
+    // The four surfaces resolve the same stable command and selector.
+    const auto reset = static_cast<NSInteger>(NoteQu::Action::ResetBack);
+    NSMenuItem *mainReset = FindMenuCommand(NSApp.mainMenu,@selector(richCommand:),reset);
+    NSMenuItem *contextReset = FindMenuCommand(self.editorContextMenu,@selector(richCommand:),reset);
+    NSMenuItem *toolbarReset = FindMenuCommand(self.richToolbarMenu,@selector(richCommand:),reset);
+    Check(mainReset && contextReset && toolbarReset &&
+          [[[self.menuLayout commands] valueForKey:@"id"] containsObject:mainReset.identifier],
+          "same_reset_four_routes");
+    Check(FindMenuCommand(NSApp.mainMenu,@selector(pastePreferences:),0) != nil,
+          "paste preferences are reachable");
+    for (NSInteger mode=0;mode<5;++mode)
+        Check(FindMenuCommand(NSApp.mainMenu,@selector(pasteMode:),mode) &&
+              FindMenuCommand(self.editorContextMenu,@selector(pasteMode:),mode),
+              "paste mode appears in both menus");
+    for (NSMenuItem *route in @[mainReset,contextReset,toolbarReset]) {
+        Send(doc.editor,SCI_SELECTALL);
+        NoteQu::Format colors;
+        colors.mask = NoteQu::Back|NoteQu::Highlight;
+        colors.back = 0x112233;
+        colors.highlight = 0x445566;
+        [self apply:colors fields:colors.mask];
+        [NSApp sendAction:route.action to:route.target from:route];
+        NoteQu::SelectionFormat q{0,1};
+        Send(doc.editor,NoteQu::GetFormat,0,reinterpret_cast<sptr_t>(&q));
+        Check(!(q.value.mask&NoteQu::Back) && q.value.highlight==colors.highlight && q.value.bold,
+              "resetting background retains highlight and bold");
+        Send(doc.editor,SCI_UNDO);
+        Send(doc.editor,NoteQu::GetFormat,0,reinterpret_cast<sptr_t>(&q));
+        Check(q.value.back==colors.back,"selective reset is independently undoable");
+    }
+    NSDictionary *beforeShortcut=self.menuLayout.settings;
+    NSError *shortcutError=nil;
+    Check([self.menuLayout setShortcuts:@{mainReset.identifier:@{@"key":@"j",
+        @"modifiers":@(NSEventModifierFlagControl|NSEventModifierFlagOption)}} error:&shortcutError],
+        "assign reset background to a free test shortcut");
+    Send(doc.editor,SCI_SELECTALL);
+    NSEvent *shortcut=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:NSEventModifierFlagControl|NSEventModifierFlagOption timestamp:0
+        windowNumber:self.window.windowNumber context:nil characters:@"j" charactersIgnoringModifiers:@"j"
+        isARepeat:NO keyCode:38];
+    Check([NSApp.mainMenu performKeyEquivalent:shortcut],"dispatch reset through the shortcut mapper");
+    NoteQu::SelectionFormat shortcutResult{0,1};
+    Send(doc.editor,NoteQu::GetFormat,0,reinterpret_cast<sptr_t>(&shortcutResult));
+    Check(!(shortcutResult.value.mask&NoteQu::Back) && shortcutResult.value.highlight==0x445566,
+          "keyboard reset preserves highlight");
+    Check([self.menuLayout setLayout:beforeShortcut error:&shortcutError],"restore original shortcut layout");
+    Check(NXWebURL(@"https://example.org/İ") && NXWebURL(@"http://localhost/a?b=1") &&
+          !NXWebURL(@"javascript:alert(1)") && !NXWebURL(@"https:///missing") && !NXWebURL(@"https://example.org/a b"),
+          "only explicit valid HTTP and HTTPS addresses can be opened");
+    Send(doc.editor,SCI_SELECTALL);
+    NoteQu::Link embedded{0,Send(doc.editor,SCI_GETLENGTH),"https://example.org/"};
+    Send(doc.editor,NoteQu::ApplyLink,0,reinterpret_cast<sptr_t>(&embedded));
+    [self clearFormat:nil];
+    Check(State(doc.editor).links.size()==1, "clear all preserves link targets");
+    [self editEmbeddedLink:TestCommand(1)];
+    Check(State(doc.editor).links.empty(), "remove link is a separate command");
+    Send(doc.editor,SCI_UNDO);
+    Check(State(doc.editor).links.size()==1, "remove link is undoable");
+    Check(NXPastePolicy(@{}).mode == NoteQu::PasteMode::Source &&
+          NXPastePolicy(@{@"pasteMode":@3}).mode == NoteQu::PasteMode::NoColors,
+          "default and saved paste modes");
+    Check(NXPastePolicy(@{@"pasteCharacters":@0,@"pasteBlocks":@0,@"pasteLinks":@NO}).customFields.links,
+          "custom paste fields require explicit opt-in");
+    SetText(doc.editor,NSData.data);
+    Restore(doc.editor,{});
+    NoteQu::Fragment inserted{"Go",{},false,false};
+    inserted.state.links.push_back({0,2,"https://example.org/"});
+    [self.window makeFirstResponder:doc.editor.content];
+    NSResponder *focused=self.window.firstResponder;
+    Check(Send(doc.editor,NoteQu::InsertFragment,0,reinterpret_cast<sptr_t>(&inserted)), "paste creates a receipt");
+    [self updatePasteOptions];
+    Check(self.pasteToken && self.pasteOptionsButton.superview==doc.editor && self.window.firstResponder==focused,
+          "paste options preserve editor focus");
+    NSMenuItem *choice=[NSMenuItem new]; choice.tag=2; choice.representedObject=@(self.pasteToken);
+    [self reapplyPaste:choice];
+    Check([doc.editor.string isEqual:@"Go"] && State(doc.editor).links.empty(),
+          "reapply text-only uses the original receipt");
+    [self dismissPasteOptions:nil];
+    choice.tag=0;
+    [self reapplyPaste:choice];
+    Check(!self.pasteOptionsButton.superview && State(doc.editor).links.empty(),
+          "a dismissed receipt cannot change the note");
     [self.workspace showPanel:0];
 }
 @end

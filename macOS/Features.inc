@@ -94,6 +94,9 @@ static BOOL StringMacroMessage(unsigned message) {
     if(!self.sidebarVisible)[self.window makeFirstResponder:self.current.editor];[self tick:nil];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if(item.action==@selector(richCommand:) || item.action==@selector(toggleFormat:) ||
+       item.action==@selector(makeList:) || item.action==@selector(pasteMode:) ||
+       item.action==@selector(showPasteOptions:)) return [self validateRichCommand:item];
     if(item.action==@selector(showPanel:))item.state=self.sidebarVisible&&self.workspace.activePanel==item.tag?NSControlStateValueOn:NSControlStateValueOff;
     else if(item.action==@selector(toggleSidebar:))item.state=self.sidebarVisible?NSControlStateValueOn:NSControlStateValueOff;
     return YES;
@@ -107,6 +110,8 @@ static BOOL StringMacroMessage(unsigned message) {
 - (void)customizeMenus:(id)sender { [self.menuLayout customizeForWindow:self.window]; }
 - (void)resetMenus:(id)sender { [self.menuLayout reset]; }
 - (void)applyPreferences:(NXDocument *)doc {
+    auto policy=NXPastePolicy(self.preferences);
+    Send(doc.editor,NoteQu::SetPastePolicy,0,reinterpret_cast<sptr_t>(&policy));
     NSString *font = [self.preferences[@"font"] isKindOfClass:NSString.class] ? self.preferences[@"font"] : @"JetBrains Mono";
     double size = std::clamp<double>([self.preferences[@"fontSize"] doubleValue], 6, 96);
     Send(doc.editor, SCI_STYLESETFONT, STYLE_DEFAULT, reinterpret_cast<sptr_t>(font.UTF8String));
