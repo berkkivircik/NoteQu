@@ -2,7 +2,7 @@ name: Native macOS
 on:
   push:
     branches: [main, native-macos, macos-feature-parity, macos-workbench]
-    paths: ['macOS/**', 'updater/**', 'scintilla/**', 'lexilla/**', 'boostregex/**', 'PowerEditor/installer/functionList/**', '.github/workflows/macos.yml']
+    paths: ['macOS/**', 'updater/**', 'scintilla/**', 'lexilla/**', 'boostregex/**', 'PowerEditor/installer/functionList/**', 'PowerEditor/src/NoteQuDocument.h', 'PowerEditor/src/NoteQuSidecar.h', 'PowerEditor/Test/NoteQu/run.ps1', '.github/workflows/macos.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,13 @@ jobs:
         run: python3 macOS/build.py
       - name: Native integration and recovery tests
         run: python3 macOS/test.py
+      - name: Create synthetic exchange document
+        run: python3 scintilla/test/notequ/exchange.py seed --runner dist/macOS/NoteQu.app --output dist/seed
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: exchange-seed-macos-15
+          path: dist/seed/
+          if-no-files-found: error
       - name: Package application
         run: |
           ditto -c -k --sequesterRsrc --keepParent dist/macOS/NoteQu.app dist/NoteQu-1.7.8-macos-arm64.zip
@@ -71,10 +78,17 @@ jobs:
           path: dist
       - name: Verify the same application on newer macOS
         run: |
+          shasum -a 256 -c dist/SHA256SUMS-macos.txt
           mkdir -p dist/macOS
           ditto -x -k dist/NoteQu-1.7.8-macos-arm64.zip dist/macOS
           codesign --verify --strict dist/macOS/NoteQu.app
           python3 macOS/test.py
+          python3 scintilla/test/notequ/exchange.py seed --runner dist/macOS/NoteQu.app --output dist/seed
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: exchange-seed-macos-26
+          path: dist/seed/
+          if-no-files-found: error
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: always()
         with:
@@ -85,3 +99,103 @@ jobs:
             dist/macOS/native-desktop.png
             dist/macOS/ui-*.png
             dist/macOS/editor-render-*.png
+
+  exchange-windows:
+    needs: verify-newer-macos
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: exchange-seed-macos-*
+          path: dist/input
+      - name: Build the native x64 exchange host
+        run: ./PowerEditor/Test/NoteQu/build-release.ps1 -LogDirectory dist/native-tests
+      - name: Create a Windows document and edit each AppKit document
+        run: |
+          New-Item -ItemType Directory -Path dist/exchange | Out-Null
+          $runner = 'dist/exchange/notequ-exchange.exe'
+          Copy-Item -LiteralPath dist/native-tests/native-tests/notequ-exchange.exe -Destination $runner
+          python scintilla/test/notequ/exchange.py seed --runner $runner --output dist/exchange/seed
+          if ($LASTEXITCODE -ne 0) { throw 'Windows seed failed.' }
+          foreach ($mac in 'macos-15', 'macos-26') {
+            python scintilla/test/notequ/exchange.py verify dist/exchange/seed/manifest.json "dist/input/exchange-seed-$mac/manifest.json"
+            if ($LASTEXITCODE -ne 0) { throw "The Windows and $mac seeds differ." }
+            python scintilla/test/notequ/exchange.py edit --runner $runner --input "dist/input/exchange-seed-$mac/Exchange.notequ" --output "dist/exchange/from-$mac"
+            if ($LASTEXITCODE -ne 0) { throw "Windows could not edit the $mac document." }
+          }
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: exchange-windows
+          path: dist/exchange/
+          if-no-files-found: error
+          retention-days: 7
+
+  exchange-macos:
+    needs: exchange-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15, macos-26]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: NoteQu-macos-arm64
+          path: dist
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: exchange-windows
+          path: dist/windows
+      - name: Verify the returned Apple document and edit the Windows document
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          shasum -a 256 -c dist/SHA256SUMS-macos.txt
+          mkdir -p dist/macOS
+          ditto -x -k dist/NoteQu-1.7.8-macos-arm64.zip dist/macOS
+          codesign --verify --strict dist/macOS/NoteQu.app
+          runner=dist/macOS/NoteQu.app
+          python3 scintilla/test/notequ/exchange.py check --runner "$runner" --input "dist/windows/from-$HOST/Exchange.notequ" --output dist/exchange/check
+          python3 scintilla/test/notequ/exchange.py verify "dist/windows/from-$HOST/manifest.json" dist/exchange/check/manifest.json
+          python3 scintilla/test/notequ/exchange.py edit --runner "$runner" --input dist/windows/seed/Exchange.notequ --output dist/exchange/edit
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: exchange-return-${{ matrix.host }}
+          path: dist/exchange/
+          if-no-files-found: error
+
+  verify-windows-return:
+    needs: exchange-macos
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: exchange-windows
+          path: dist/windows
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: exchange-return-macos-*
+          path: dist/input
+      - name: Reopen both returned documents in the original Windows build
+        run: |
+          $runner = 'dist/windows/notequ-exchange.exe'
+          $expectedHash = (Get-Content -Raw -Encoding UTF8 dist/windows/seed/manifest.json | ConvertFrom-Json).runner_sha256
+          if ((Get-FileHash -Algorithm SHA256 $runner).Hash -ne $expectedHash) { throw 'Windows runner changed.' }
+          foreach ($mac in 'macos-15', 'macos-26') {
+            $source = "dist/input/exchange-return-$mac/edit"
+            python scintilla/test/notequ/exchange.py check --runner $runner --input "$source/Exchange.notequ" --output "dist/check/$mac"
+            if ($LASTEXITCODE -ne 0) { throw "Windows could not reopen the $mac document." }
+            python scintilla/test/notequ/exchange.py verify "$source/manifest.json" "dist/check/$mac/manifest.json"
+            if ($LASTEXITCODE -ne 0) { throw "The Windows and $mac results differ." }
+          }
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        if: always()
+        with:
+          name: exchange-windows-results
+          path: dist/check/**/manifest.json

@@ -1,0 +1,215 @@
+{
+  "document": {
+    "blocks": [
+      {
+        "after": 0,
+        "align": 1,
+        "before": 0,
+        "first": 0,
+        "kind": 0,
+        "label": "",
+        "left": 0,
+        "level": 0,
+        "lineSpacing": 100,
+        "listId": 0,
+        "offset": 0,
+        "restart": false,
+        "right": 0,
+        "start": 1
+      },
+      {
+        "after": 0,
+        "align": 0,
+        "before": 0,
+        "first": -900,
+        "kind": 3,
+        "label": "2.",
+        "left": 1800,
+        "level": 0,
+        "lineSpacing": 125,
+        "listId": 41,
+        "offset": 24,
+        "restart": true,
+        "right": 0,
+        "start": 2
+      },
+      {
+        "after": 0,
+        "align": 0,
+        "before": 0,
+        "first": -900,
+        "kind": 3,
+        "label": "2.3.",
+        "left": 3600,
+        "level": 1,
+        "lineSpacing": 125,
+        "listId": 41,
+        "offset": 29,
+        "restart": true,
+        "right": 0,
+        "start": 3
+      },
+      {
+        "after": 0,
+        "align": 0,
+        "before": 0,
+        "first": -900,
+        "kind": 3,
+        "label": "2.4.",
+        "left": 3600,
+        "level": 1,
+        "lineSpacing": 125,
+        "listId": 41,
+        "offset": 36,
+        "restart": false,
+        "right": 0,
+        "start": 3
+      },
+      {
+        "after": 0,
+        "align": 0,
+        "before": 0,
+        "first": -900,
+        "kind": 3,
+        "label": "2.5.",
+        "left": 3600,
+        "level": 1,
+        "lineSpacing": 125,
+        "listId": 41,
+        "offset": 46,
+        "restart": false,
+        "right": 0,
+        "start": 3
+      },
+      {
+        "after": 0,
+        "align": 0,
+        "before": 200,
+        "first": 0,
+        "kind": 0,
+        "label": "",
+        "left": 0,
+        "level": 0,
+        "lineSpacing": 100,
+        "listId": 0,
+        "offset": 52,
+        "restart": false,
+        "right": 0,
+        "start": 1
+      },
+      {
+        "after": 150,
+        "align": 0,
+        "before": 0,
+        "first": 0,
+        "kind": 0,
+        "label": "",
+        "left": 0,
+        "level": 0,
+        "lineSpacing": 100,
+        "listId": 0,
+        "offset": 54,
+        "restart": false,
+        "right": 0,
+        "start": 1
+      }
+    ],
+    "formats": [
+      {
+        "back": 0,
+        "baseline": 0,
+        "bold": false,
+        "doubleStrike": false,
+        "family": "",
+        "fore": 0,
+        "highlight": 0,
+        "italic": false,
+        "mask": 0,
+        "size": 1300,
+        "smallCaps": false,
+        "strike": false,
+        "tracking": 0,
+        "underline": false,
+        "underlineStyle": 0
+      },
+      {
+        "back": 7824981,
+        "baseline": 0,
+        "bold": true,
+        "doubleStrike": false,
+        "family": "Arial",
+        "fore": 2424917,
+        "highlight": 22015,
+        "italic": false,
+        "mask": 3573,
+        "size": 1825,
+        "smallCaps": true,
+        "strike": false,
+        "tracking": 125,
+        "underline": true,
+        "underlineStyle": 4
+      },
+      {
+        "back": 0,
+        "baseline": -1,
+        "bold": false,
+        "doubleStrike": false,
+        "family": "",
+        "fore": 0,
+        "highlight": 0,
+        "italic": false,
+        "mask": 512,
+        "size": 1300,
+        "smallCaps": false,
+        "strike": false,
+        "tracking": 0,
+        "underline": false,
+        "underlineStyle": 0
+      },
+      {
+        "back": 0,
+        "baseline": 0,
+        "bold": false,
+        "doubleStrike": true,
+        "family": "",
+        "fore": 0,
+        "highlight": 0,
+        "italic": false,
+        "mask": 8,
+        "size": 1300,
+        "smallCaps": false,
+        "strike": true,
+        "tracking": 0,
+        "underline": false,
+        "underlineStyle": 0
+      }
+    ],
+    "links": [
+      {
+        "end": 34,
+        "start": 29,
+        "target": "https://example.test/scope"
+      }
+    ],
+    "runs": [
+      {
+        "end": 22,
+        "start": 0,
+        "style": 1
+      },
+      {
+        "end": 26,
+        "start": 25,
+        "style": 2
+      },
+      {
+        "end": 50,
+        "start": 46,
+        "style": 3
+      }
+    ],
+    "text": "İzmir 👩‍💻 é\r\nH2O\r\nScope\r\nInserted\r\nTail\r\n\r\n",
+    "version": 2
+  },
+  "sha256": "996579725d8480be7b42acc3b974a4a7281b400b7166dd759a50942708328c75"
+}
