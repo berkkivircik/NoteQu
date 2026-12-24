@@ -29,6 +29,21 @@ int main() {
     check(writeDocument(path.c_str(), before) && !writeDocumentFile(path.c_str(), "bad", DocumentWrite::Replace, &origin) &&
           GetLastError() == ERROR_REVISION_MISMATCH && readDocument(path.c_str(), current) &&
           current.text == "external", "external_modification");
+    const auto stamp = targetStamp(path.c_str());
+    const auto approved = approvalFor(stamp, current.origin.digest);
+    check(writeDocument(path.c_str(), before) && targetStamp(path.c_str()) != stamp &&
+          approvalFor(targetStamp(path.c_str()), current.origin.digest) != approved &&
+          !writeDocumentFile(path.c_str(), "bad", DocumentWrite::Replace, &current.origin, &stamp) &&
+          GetLastError() == ERROR_REVISION_MISMATCH, "replacing identical bytes invalidates approval");
+    const auto backup = folder / L"recovery.notequ";
+    before.origin = current.origin;
+    before.metadata.state.blocks[0].align = 1;
+    check(writeDocument(backup.c_str(), before, true) && currentSnapshot(backup.c_str(), before),
+          "private snapshot retains unsaved blocks and source identity");
+    before.metadata.state.blocks[0].align = 2;
+    check(!currentSnapshot(backup.c_str(), before) && !currentSnapshot(path.c_str(), current),
+          "stale or non-recovery data cannot satisfy close");
+    check(DeleteFileW(backup.c_str()), "remove private synthetic snapshot");
     HANDLE held = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     check(held != INVALID_HANDLE_VALUE && !writeDocumentFile(path.c_str(), "bad") &&
           readDocument(path.c_str(), current) && current.text == "external", "failed_write_keeps_original");

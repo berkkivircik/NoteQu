@@ -93,9 +93,45 @@ inline bool readDocument(const wchar_t *path, DocumentContent &content, bool all
     catch (const std::bad_alloc &) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
 }
 
+inline bool currentSnapshot(const wchar_t *path, const DocumentContent &content)
+{
+    DocumentContent disk;
+    if (!isDocumentSnapshot(path) || !readDocument(path, disk, true) || !compactStyles(disk.metadata.state))
+        return false;
+    const auto &a = disk.metadata.state, &b = content.metadata.state;
+    return disk.text == content.text && a.formats == b.formats && a.runs == b.runs &&
+           a.links == b.links && a.blocks == b.blocks;
+}
+
+// File identity and write time are local to an attempt and never serialized.
+using TargetStamp = std::array<std::uint64_t, 4>;
+inline TargetStamp targetStamp(const wchar_t *path)
+{
+    HANDLE file = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool valid = GetFileInformationByHandle(file, &info) != 0;
+    CloseHandle(file);
+    if (!valid) return {};
+    const auto combine = [](DWORD high, DWORD low) { return (std::uint64_t{high} << 32) | low; };
+    return {info.dwVolumeSerialNumber, combine(info.nFileIndexHigh, info.nFileIndexLow),
+            combine(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime),
+            combine(info.nFileSizeHigh, info.nFileSizeLow)};
+}
+inline DocumentDigest approvalFor(const TargetStamp &file, const DocumentDigest &revision)
+{
+    std::array<std::uint8_t, sizeof(file) + sizeof(revision)> bytes{};
+    std::memcpy(bytes.data(), file.data(), sizeof(file));
+    std::memcpy(bytes.data() + sizeof(file), revision.data(), revision.size());
+    DocumentDigest key;
+    calc_sha_256(key.data(), bytes.data(), bytes.size());
+    return key;
+}
+
 enum class DocumentWrite { Replace, CreateNew };
 inline bool writeDocumentFile(const wchar_t *path, const std::string &bytes, DocumentWrite mode = DocumentWrite::Replace,
-                              const DocumentOrigin *expected = nullptr)
+                              const DocumentOrigin *expected = nullptr, const TargetStamp *stamp = nullptr)
 {
     static std::atomic<unsigned> serial{0};
     const auto temp = std::wstring(path) + L".tmp-" + std::to_wstring(GetCurrentProcessId()) +
@@ -112,7 +148,8 @@ inline bool writeDocumentFile(const wchar_t *path, const std::string &bytes, Doc
         // ReplaceFile preserves the existing file's ACL. If the destination
         // did not exist, refuse to overwrite a file created during this save.
         DocumentContent current;
-        if (expected && (!readDocument(path, current) || current.origin != *expected))
+        if ((expected && (!readDocument(path, current) || current.origin != *expected)) ||
+            (stamp && targetStamp(path) != *stamp))
         {
             SetLastError(ERROR_REVISION_MISMATCH);
             ok = false;
@@ -122,7 +159,7 @@ inline bool writeDocumentFile(const wchar_t *path, const std::string &bytes, Doc
         else
         {
             ok = ReplaceFileW(path, temp.c_str(), nullptr, 0, nullptr, nullptr) != 0;
-            if (!expected && !ok && GetLastError() == ERROR_FILE_NOT_FOUND)
+            if (!stamp && !expected && !ok && GetLastError() == ERROR_FILE_NOT_FOUND)
                 ok = MoveFileExW(temp.c_str(), path, MOVEFILE_WRITE_THROUGH) != 0;
         }
         error = GetLastError();
@@ -152,14 +189,15 @@ inline bool captureDocument(HWND editor, UINT codePage, DocumentContent &content
 
 inline bool exportPlainText(HWND editor, const wchar_t *path, UINT codePage)
 {
+    const auto stamp = targetStamp(path);
     DocumentContent content;
     if (!captureDocument(editor, codePage, content, true)) return false;
     try
     {
         const auto text = plainProjection({std::move(content.text), std::move(content.metadata.state), true, true});
         if (text.size() > maxDocumentText) { SetLastError(ERROR_FILE_TOO_LARGE); return false; }
-        return writeDocumentFile(path, text, GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES
-            ? DocumentWrite::CreateNew : DocumentWrite::Replace);
+        return writeDocumentFile(path, text, stamp == TargetStamp{} ? DocumentWrite::CreateNew : DocumentWrite::Replace,
+                                 nullptr, &stamp);
     }
     catch (const std::bad_alloc &) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
 }

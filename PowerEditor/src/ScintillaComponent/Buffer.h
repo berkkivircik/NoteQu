@@ -106,6 +106,7 @@ public:
 	bool reloadBufferDeferred(BufferID id);
 	SavingStatus saveBuffer(BufferID id, const wchar_t* filename, bool isCopy = false);
 	bool hasNoteQuFormatting(BufferID id) const;
+	bool hasCurrentSnapshot(BufferID id) const;
 	bool backupCurrentBuffer();
 	bool deleteBufferBackup(BufferID id);
 	bool deleteFile(BufferID id);

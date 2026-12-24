@@ -95,7 +95,16 @@ BOOL NXWriteChecked(NSData *data, NSString *path, NSData *expectedHash, NSError 
         return NO;
     }
     struct stat original{};
-    if(lstat(path.fileSystemRepresentation,&original)==0 && S_ISREG(original.st_mode) && fchmod(fd,original.st_mode&0777)!=0){int failure=errno;close(fd);unlink(temp.fileSystemRepresentation);if(error)*error=[NSError errorWithDomain:NSPOSIXErrorDomain code:failure userInfo:nil];return NO;}
+    const bool existing = lstat(path.fileSystemRepresentation, &original) == 0;
+    if (existing && (!S_ISREG(original.st_mode) ||
+        (expectedHash.length && access(path.fileSystemRepresentation, W_OK) != 0) ||
+        fchmod(fd, original.st_mode & 0777) != 0)) {
+        const int failure = S_ISREG(original.st_mode) ? errno : EINVAL;
+        close(fd);
+        unlink(temp.fileSystemRepresentation);
+        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:failure userInfo:nil];
+        return NO;
+    }
     auto bytes = static_cast<const char *>(data.bytes);
     NSUInteger offset = 0;
     while (offset < data.length) {
@@ -109,7 +118,10 @@ BOOL NXWriteChecked(NSData *data, NSString *path, NSData *expectedHash, NSError 
     if (close(fd) && ok) { ok = false; savedError = errno; }
     if (ok && expectedHash.length) {
         NSData *current = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:error];
-        if (!current || ![NXDigest(current) isEqual:expectedHash]) {
+        struct stat destination{};
+        if (!existing || !current || ![NXDigest(current) isEqual:expectedHash] ||
+            lstat(path.fileSystemRepresentation, &destination) != 0 ||
+            destination.st_dev != original.st_dev || destination.st_ino != original.st_ino) {
             unlink(temp.fileSystemRepresentation);
             if (error) *error = NXError(NXStorageLabel(
                 @"The destination changed during the save. Your edits are still open.",

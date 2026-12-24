@@ -696,6 +696,9 @@ bool Notepad_plus::doSave(BufferID id, const wchar_t * filename, bool isCopy)
 		return false;
 	}
 
+	const wstring savePath(filename);
+	const bool nativeSave = NoteQu::isDocumentPath(filename);
+	const auto target = nativeSave ? NoteQu::targetStamp(filename) : NoteQu::TargetStamp{};
 	SCNotification scnN{};
 	// Notify plugins that current file is about to be saved
 	if (!isCopy)
@@ -707,7 +710,15 @@ bool Notepad_plus::doSave(BufferID id, const wchar_t * filename, bool isCopy)
 		_pluginsManager.notify(&scnN);
 	}
 
-	SavingStatus res = MainFileManager.saveBuffer(id, filename, isCopy);
+	if (MainFileManager.getBufferIndexByID(id) == -1) return false;
+	if (nativeSave && NoteQu::targetStamp(savePath.c_str()) != target)
+	{
+		_nativeLangSpeaker.messageBox("NoteQuChanged", _pPublicInterface->getHSelf(),
+			L"This file changed outside NoteQu. Use Save As to keep your edits without overwriting it.",
+			L"Save Failed", MB_OK | MB_ICONWARNING);
+		return false;
+	}
+	SavingStatus res = MainFileManager.saveBuffer(id, savePath.c_str(), isCopy);
 	const DWORD saveError = GetLastError();
 
 	if (!isCopy && res == SavingStatus::SaveOK)
@@ -1246,16 +1257,16 @@ bool Notepad_plus::fileCloseAll(bool doDeleteBackup, bool isSnapshotMode)
 		{
 			if (isSnapshotMode)
 			{
-				if (buf->getBackupFileName() == L"" || !doesFileExist(buf->getBackupFileName().c_str())) //backup file has been deleted from outside
+				if (!MainFileManager.hasCurrentSnapshot(id))
 				{
 					// warning user and save it if user want it.
 					activateBuffer(id, MAIN_VIEW);
 					if (!activateBuffer(id, SUB_VIEW))
 						switchEditViewTo(MAIN_VIEW);
 
-					int res = _nativeLangSpeaker.messageBox("NoBackupDoSaveFile",
+					int res = _nativeLangSpeaker.messageBox("NoteQuRecoveryFailed",
 						_pPublicInterface->getHSelf(),
-						L"Your backup file cannot be found (deleted from outside).\rSave it otherwise your data will be lost\rDo you want to save file \"$STR_REPLACE$\" ?",
+						L"The latest edits to “$STR_REPLACE$” could not be backed up. Save the document now? Choosing No discards those edits.",
 						L"Save",
 						MB_YESNOCANCEL | MB_ICONQUESTION | MB_APPLMODAL,
 						0, // not used
@@ -1330,15 +1341,15 @@ bool Notepad_plus::fileCloseAll(bool doDeleteBackup, bool isSnapshotMode)
 		{
 			if (isSnapshotMode)
 			{
-				if (buf->getBackupFileName() == L"" || !doesFileExist(buf->getBackupFileName().c_str())) //backup file has been deleted from outside
+				if (!MainFileManager.hasCurrentSnapshot(id))
 				{
 					// warning user and save it if user want it.
 					activateBuffer(id, SUB_VIEW);
 					switchEditViewTo(SUB_VIEW);
 
-					int res = _nativeLangSpeaker.messageBox("NoBackupDoSaveFile",
+					int res = _nativeLangSpeaker.messageBox("NoteQuRecoveryFailed",
 						_pPublicInterface->getHSelf(),
-						L"Your backup file cannot be found (deleted from outside).\rSave it otherwise your data will be lost\rDo you want to save file \"$STR_REPLACE$\" ?",
+						L"The latest edits to “$STR_REPLACE$” could not be backed up. Save the document now? Choosing No discards those edits.",
 						L"Save",
 						MB_YESNOCANCEL | MB_ICONQUESTION | MB_APPLMODAL,
 						0, // not used
@@ -2090,10 +2101,18 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 			const bool exportPlain = (nativeSource || formatted) && !NoteQu::isDocumentPath(fn.c_str());
 			if (exportPlain)
 			{
+				const auto target = NoteQu::targetStamp(fn.c_str());
 				if (_nativeLangSpeaker.messageBox("NoteQuExportPlain", _pPublicInterface->getHSelf(),
 					L"Save a plain-text copy without formatting or embedded links? The original document will remain open.",
 					L"Export Plain Text", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
 					return false;
+				if (NoteQu::targetStamp(fn.c_str()) != target)
+				{
+					_nativeLangSpeaker.messageBox("NoteQuChanged", _pPublicInterface->getHSelf(),
+						L"This file changed outside NoteQu. Use Save As to keep your edits without overwriting it.",
+						L"Save Failed", MB_OK | MB_ICONWARNING);
+					return false;
+				}
 				isSaveCopy = true;
 			}
 			bool res = doSave(bufferID, fn.c_str(), isSaveCopy);
@@ -2120,14 +2139,13 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 
 			return res;
 		}
-		else		//cannot save, other view has buffer already open, activate it
+		else		// Keep the active tab when the destination is already open.
 		{
 			_nativeLangSpeaker.messageBox("FileAlreadyOpenedInNpp",
 				_pPublicInterface->getHSelf(),
 				L"The file is already opened in Notepad++.",
 				L"ERROR",
 				MB_OK | MB_ICONSTOP);
-			switchToFile(other);
 			return false;
 		}
 	}
