@@ -97,7 +97,8 @@ static NSData *Sample();
         SetText(view, NSData.data);
         external(@"Word", @"<b>incorrect</b>");
         NSData *rtf = [@"{\\rtf1\\ansi{\\fonttbl{\\f0 Helvetica;}}{\\colortbl;\\red16\\green32\\blue48;"
-            "\\red255\\green255\\blue0;}\\f0\\fs33\\b\\i\\ul\\strike\\cf1\\highlight2 Word}" dataUsingEncoding:NSASCIIStringEncoding];
+            "\\red255\\green255\\blue0;\\red192\\green224\\blue255;}"
+            "\\f0\\fs33\\b\\i\\ul\\strike\\cf1\\cb3\\highlight2 Word}" dataUsingEncoding:NSASCIIStringEncoding];
         [board setData:rtf forType:NSPasteboardTypeRTF];
         Send(view, SCI_PASTE);
         auto word = State(view);
@@ -106,7 +107,21 @@ static NSData *Sample();
         Check(wf.bold && wf.italic && wf.underline && wf.strike, "RTF keeps bold, italic, underline and strikethrough");
         Check(wf.size == 1650, "RTF keeps half-point sizes");
         Check(wf.fore == 0x302010, "RTF keeps text color");
-        Check(wf.back == 0xffff, "RTF keeps background color");
+        Check((wf.mask & NoteQu::Back) && wf.back == 0xffe0c0, "RTF keeps background color");
+        Check((wf.mask & NoteQu::Highlight) && wf.highlight == 0xffff, "RTF keeps highlight color");
+        for (auto field : {NoteQu::Back, NoteQu::Highlight}) {
+            NoteQu::Change reset{};
+            reset.end = Send(view, SCI_GETLENGTH);
+            reset.fields = field;
+            Send(view, NoteQu::ApplyFormat, 0, reinterpret_cast<sptr_t>(&reset));
+            NoteQu::SelectionFormat actual{};
+            actual.end = reset.end;
+            Send(view, NoteQu::GetFormat, 0, reinterpret_cast<sptr_t>(&actual));
+            Check(actual.value.mask == (wf.mask & ~field) && actual.value.fore == wf.fore &&
+                  (field == NoteQu::Back ? actual.value.highlight == wf.highlight : actual.value.back == wf.back),
+                  "Reset only the selected RTF color");
+            Send(view, SCI_UNDO);
+        }
         using NoteQu::ClipboardImport::appKitRTF;
         Check(appKitRTF(R"({\rtf1 \\highlight2 \highlight2 a\highlight0 b\bin11 \highlight4})") ==
               R"({\rtf1 \\highlight2 \cb2 a\cb0 b\bin11 \highlight4})",
