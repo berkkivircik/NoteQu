@@ -70,7 +70,15 @@ def main():
         "CFBundleIconFile": "NoteQu.icns",
         "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
         "NSHumanReadableCopyright": "Copyright © 2026 Berk Kivircik and contributors. GPLv3.",
-        "CFBundleDocumentTypes": [{"CFBundleTypeName": "Text document", "CFBundleTypeRole": "Editor",
+        "UTExportedTypeDeclarations": [{
+            "UTTypeIdentifier": "com.berkkivircik.notequ.document",
+            "UTTypeDescription": "NoteQu document",
+            "UTTypeConformsTo": ["public.data"],
+            "UTTypeTagSpecification": {"public.filename-extension": ["notequ"]},
+        }],
+        "CFBundleDocumentTypes": [{"CFBundleTypeName": "NoteQu document", "CFBundleTypeRole": "Editor",
+                                   "LSHandlerRank": "Owner", "LSItemContentTypes": ["com.berkkivircik.notequ.document"]},
+                                  {"CFBundleTypeName": "Text document", "CFBundleTypeRole": "Editor",
                                    "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.text", "public.source-code"]}],
     }
     with (bundle / "Info.plist").open("wb") as file:

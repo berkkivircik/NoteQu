@@ -3,25 +3,20 @@
 #pragma once
 
 #include "NoteQuSidecar.h"
+#include "NoteQuTransfer.h"
 #include <cstdio>
 #include <memory>
 
 namespace NoteQu
 {
-// V1: magic, little-endian uint32 text and metadata lengths, exact UTF-8 text,
-// versioned range metadata, SHA-256 of everything preceding the digest.
-inline constexpr char documentMagic[] = "NOTEQUD1";
-inline constexpr char snapshotMagic[] = "\x89NQSB1\r\n";
 inline bool isDocumentSnapshot(const wchar_t *path)
 {
     std::unique_ptr<FILE, decltype(&fclose)> file(_wfopen(path, L"rb"), &fclose);
     char magic[8]{};
-    return file && fread(magic, 1, sizeof(magic), file.get()) == sizeof(magic) &&
-           memcmp(magic, snapshotMagic, sizeof(magic)) == 0;
+    if (!file || fread(magic, 1, sizeof(magic), file.get()) != sizeof(magic)) return false;
+    const std::string_view header(magic, sizeof(magic));
+    return header == snapshotV1 || header == snapshotV2;
 }
-inline constexpr size_t maxDocumentText = 256 * 1024 * 1024;
-inline constexpr size_t maxDocumentMetadata = 64 * 1024 * 1024;
-inline constexpr size_t documentOverhead = 16 + 32;
 inline bool isDocumentPath(const wchar_t *path)
 {
     const auto ext = path ? wcsrchr(path, L'.') : nullptr;
@@ -32,30 +27,8 @@ struct DocumentContent
 {
     std::string text;
     Restore metadata;
+    DocumentOrigin origin;
 };
-
-inline bool validDocumentText(const std::string &text, const State &state)
-{
-    if (text.size() > maxDocumentText ||
-        (!text.empty() && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
-                                               static_cast<int>(text.size()), nullptr, 0)))
-        return false;
-    const auto boundary = [&](Position position) {
-        if (position < 0 || static_cast<size_t>(position) > text.size()) return false;
-        return static_cast<size_t>(position) == text.size() ||
-               (static_cast<unsigned char>(text[static_cast<size_t>(position)]) & 0xc0) != 0x80;
-    };
-    for (const auto &run : state.runs)
-        if (!boundary(run.start) || !boundary(run.end)) return false;
-    const auto linkBoundary = [&](Position position) {
-        if (!boundary(position)) return false;
-        const auto index = static_cast<size_t>(position);
-        return !index || index == text.size() || text[index - 1] != '\r' || text[index] != '\n';
-    };
-    for (const auto &link : state.links)
-        if (!linkBoundary(link.start) || !linkBoundary(link.end)) return false;
-    return true;
-}
 
 // Scintilla keeps ANSI documents in the system code page. Convert segments at
 // every range boundary so that byte offsets still identify the same characters.
@@ -66,6 +39,7 @@ inline bool convertDocumentText(std::string &text, State &state, UINT codePage)
     std::map<Position, Position> offsets{{0, 0}, {static_cast<Position>(text.size()), 0}};
     for (const auto &r : state.runs) { offsets.emplace(r.start, 0); offsets.emplace(r.end, 0); }
     for (const auto &l : state.links) { offsets.emplace(l.start, 0); offsets.emplace(l.end, 0); }
+    for (const auto &block : state.blocks) offsets.emplace(block.first, 0);
     std::string output;
     size_t previous = 0;
     for (auto &[end, mapped] : offsets)
@@ -92,12 +66,36 @@ inline bool convertDocumentText(std::string &text, State &state, UINT codePage)
     }
     for (auto &r : state.runs) { r.start = offsets.at(r.start); r.end = offsets.at(r.end); }
     for (auto &l : state.links) { l.start = offsets.at(l.start); l.end = offsets.at(l.end); }
+    Blocks converted;
+    for (const auto &[pos, block] : state.blocks) converted.emplace(offsets.at(pos), block);
+    state.blocks = std::move(converted);
     text = std::move(output);
     return true;
 }
 
+inline bool readDocument(const wchar_t *path, DocumentContent &content, bool allowSnapshot = false)
+{
+    try
+    {
+        std::unique_ptr<FILE, decltype(&fclose)> file(_wfopen(path, L"rb"), &fclose);
+        if (!file || _fseeki64(file.get(), 0, SEEK_END)) return false;
+        const auto size = _ftelli64(file.get());
+        if (size < static_cast<int64_t>(documentOverhead) || size > static_cast<int64_t>(maxDocumentBytes) ||
+            _fseeki64(file.get(), 0, SEEK_SET)) return false;
+        std::string bytes(static_cast<size_t>(size), 0);
+        if (fread(bytes.data(), 1, bytes.size(), file.get()) != bytes.size() ||
+            fgetc(file.get()) != EOF || ferror(file.get())) return false;
+        auto result = decodeDocument(bytes, calc_sha_256, allowSnapshot);
+        if (!result) return false;
+        content = {std::move(result.value.utf8), {std::move(result.value.state), false}, result.value.origin};
+        return true;
+    }
+    catch (const std::bad_alloc &) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
+}
+
 enum class DocumentWrite { Replace, CreateNew };
-inline bool writeDocumentFile(const wchar_t *path, const std::string &bytes, DocumentWrite mode = DocumentWrite::Replace)
+inline bool writeDocumentFile(const wchar_t *path, const std::string &bytes, DocumentWrite mode = DocumentWrite::Replace,
+                              const DocumentOrigin *expected = nullptr)
 {
     static std::atomic<unsigned> serial{0};
     const auto temp = std::wstring(path) + L".tmp-" + std::to_wstring(GetCurrentProcessId()) +
@@ -113,12 +111,18 @@ inline bool writeDocumentFile(const wchar_t *path, const std::string &bytes, Doc
     {
         // ReplaceFile preserves the existing file's ACL. If the destination
         // did not exist, refuse to overwrite a file created during this save.
-        if (mode == DocumentWrite::CreateNew)
+        DocumentContent current;
+        if (expected && (!readDocument(path, current) || current.origin != *expected))
+        {
+            SetLastError(ERROR_REVISION_MISMATCH);
+            ok = false;
+        }
+        else if (mode == DocumentWrite::CreateNew)
             ok = MoveFileExW(temp.c_str(), path, MOVEFILE_WRITE_THROUGH) != 0;
         else
         {
             ok = ReplaceFileW(path, temp.c_str(), nullptr, 0, nullptr, nullptr) != 0;
-            if (!ok && GetLastError() == ERROR_FILE_NOT_FOUND)
+            if (!expected && !ok && GetLastError() == ERROR_FILE_NOT_FOUND)
                 ok = MoveFileExW(temp.c_str(), path, MOVEFILE_WRITE_THROUGH) != 0;
         }
         error = GetLastError();
@@ -149,74 +153,46 @@ inline bool captureDocument(HWND editor, UINT codePage, DocumentContent &content
 inline bool exportPlainText(HWND editor, const wchar_t *path, UINT codePage)
 {
     DocumentContent content;
-    return captureDocument(editor, codePage, content, false) && writeDocumentFile(path, content.text);
-}
-
-inline bool writeDocument(const wchar_t *path, const DocumentContent &content, bool snapshot = false, DocumentWrite mode = DocumentWrite::Replace)
-{
+    if (!captureDocument(editor, codePage, content, true)) return false;
     try
     {
-        const auto &state = content.metadata.state;
-        const auto &text = content.text;
-        auto metadata = encode(state);
-        State verified;
-        if (metadata.size() > maxDocumentMetadata || !decode(metadata, verified, static_cast<Position>(text.size())))
-        { SetLastError(ERROR_INVALID_DATA); return false; }
-        std::string bytes(snapshot ? snapshotMagic : documentMagic, 8);
-        bytes.reserve(documentOverhead + text.size() + metadata.size());
-        for (size_t n : {text.size(), metadata.size()})
-            for (unsigned i = 0; i < 4; ++i) bytes.push_back(static_cast<char>(n >> (8 * i)));
-        bytes += text;
-        bytes += metadata;
-        std::array<unsigned char, 32> hash{};
-        calc_sha_256(hash.data(), bytes.data(), bytes.size());
-        bytes.append(reinterpret_cast<const char *>(hash.data()), hash.size());
-        return writeDocumentFile(path, bytes, mode);
+        const auto text = plainProjection({std::move(content.text), std::move(content.metadata.state), true, true});
+        if (text.size() > maxDocumentText) { SetLastError(ERROR_FILE_TOO_LARGE); return false; }
+        return writeDocumentFile(path, text, GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES
+            ? DocumentWrite::CreateNew : DocumentWrite::Replace);
     }
     catch (const std::bad_alloc &) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
 }
 
-inline bool saveDocument(HWND editor, const wchar_t *path, UINT codePage, bool snapshot = false)
-{
-    DocumentContent content;
-    return captureDocument(editor, codePage, content, true) && writeDocument(path, content, snapshot);
-}
-
-inline bool readDocument(const wchar_t *path, DocumentContent &content)
+inline bool prepareDocument(DocumentContent &&content, Version version, bool snapshot, std::string &bytes)
 {
     try
     {
-        std::unique_ptr<FILE, decltype(&fclose)> file(_wfopen(path, L"rb"), &fclose);
-        if (!file || _fseeki64(file.get(), 0, SEEK_END)) return false;
-        const auto size = _ftelli64(file.get());
-        if (size < static_cast<int64_t>(documentOverhead) ||
-            size > static_cast<int64_t>(documentOverhead + maxDocumentText + maxDocumentMetadata) ||
-            _fseeki64(file.get(), 0, SEEK_SET)) return false;
-        unsigned char header[16]{};
-        if (fread(header, 1, sizeof(header), file.get()) != sizeof(header) ||
-            (memcmp(header, documentMagic, 8) && memcmp(header, snapshotMagic, 8))) return false;
-        const auto length = [&](size_t index) {
-            uint32_t n = 0;
-            for (size_t i = 0; i < 4; ++i) n |= static_cast<uint32_t>(header[index + i]) << (8 * i);
-            return n;
-        };
-        const size_t textSize = length(8), metaSize = length(12);
-        if (textSize > maxDocumentText || metaSize > maxDocumentMetadata ||
-            documentOverhead + textSize + metaSize != static_cast<size_t>(size)) return false;
-        std::string bytes(static_cast<size_t>(size), 0);
-        memcpy(bytes.data(), header, sizeof(header));
-        const size_t rest = bytes.size() - sizeof(header);
-        if (fread(bytes.data() + sizeof(header), 1, rest, file.get()) != rest || fgetc(file.get()) != EOF || ferror(file.get())) return false;
-        std::array<unsigned char, 32> hash{};
-        calc_sha_256(hash.data(), bytes.data(), bytes.size() - hash.size());
-        if (memcmp(bytes.data() + bytes.size() - hash.size(), hash.data(), hash.size())) return false;
-        DocumentContent result;
-        if (!decode(bytes.substr(sizeof(header) + textSize, metaSize), result.metadata.state, static_cast<Position>(textSize))) return false;
-        result.text = bytes.substr(sizeof(header), textSize);
-        if (!validDocumentText(result.text, result.metadata.state)) return false;
-        content = std::move(result);
+        auto encoded = encodeDocument({std::move(content.text), std::move(content.metadata.state), version, content.origin},
+                                      calc_sha_256, snapshot);
+        if (!encoded)
+        {
+            SetLastError(encoded.error == DocumentError::LimitExceeded ? ERROR_FILE_TOO_LARGE : ERROR_INVALID_DATA);
+            return false;
+        }
+        bytes = std::move(encoded.value);
         return true;
     }
-    catch (const std::bad_alloc &) { return false; }
+    catch (const std::bad_alloc &) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
+}
+
+inline bool writeDocument(const wchar_t *path, DocumentContent content, bool snapshot = false,
+                          DocumentWrite mode = DocumentWrite::Replace)
+{
+    std::string bytes;
+    return prepareDocument(std::move(content), Version::V2, snapshot, bytes) && writeDocumentFile(path, bytes, mode);
+}
+
+inline bool saveDocument(HWND editor, const wchar_t *path, UINT codePage, bool snapshot = false,
+                         DocumentOrigin origin = {}, DocumentWrite mode = DocumentWrite::Replace)
+{
+    DocumentContent content;
+    content.origin = origin;
+    return captureDocument(editor, codePage, content, true) && writeDocument(path, std::move(content), snapshot, mode);
 }
 }

@@ -21,6 +21,7 @@
 
 #include "Notepad_plus.h"
 #include "NoteQuProductUI.h"
+#include "NoteQuDocument.h"
 
 #include <shlwapi.h>
 #include <wininet.h>
@@ -2054,11 +2055,12 @@ bool Notepad_plus::replaceInFilelist(std::vector<wstring> & fileNames)
 			}
 			else
 			{
-				nbTotal += nbReplaced;
-				if (nbReplaced)
+				if (nbReplaced && !doSave(id, pBuf->getFullPathName()))
 				{
-					MainFileManager.saveBuffer(id, pBuf->getFullPathName());
+					if (closeBuf) MainFileManager.closeBuffer(id, _pEditView);
+					break;
 				}
+				nbTotal += nbReplaced;
 			}
 			if (closeBuf)
 				MainFileManager.closeBuffer(id, _pEditView);
@@ -2666,7 +2668,7 @@ void Notepad_plus::checkDocState()
 	}
 
 	bool isCurrentUntitled = curBuf->isUntitled();
-	enableCommand(IDM_FILE_SAVE, isCurrentDirty, MENU | TOOLBAR);
+	enableCommand(IDM_FILE_SAVE, isCurrentDirty || isCurrentUntitled, MENU | TOOLBAR);
 	enableCommand(IDM_FILE_SAVEALL, isSeveralDirty, MENU | TOOLBAR);
 	enableCommand(IDM_VIEW_GOTO_NEW_INSTANCE, !(isCurrentDirty || isCurrentUntitled), MENU);
 	enableCommand(IDM_VIEW_LOAD_IN_NEW_INSTANCE, !(isCurrentDirty || isCurrentUntitled), MENU);
@@ -6503,7 +6505,7 @@ void Notepad_plus::getCurrentOpenedFiles(Session & session, bool includeUntitled
 
 			Buffer * buf = MainFileManager.getBufferByID(bufID);
 
-			if (buf->isUntitled() && buf->docLength() == 0)
+			if (buf->isUntitled() && buf->docLength() == 0 && !MainFileManager.hasNoteQuFormatting(buf))
 				continue;
 
 			if (!includeUntitledDoc)
@@ -6583,9 +6585,11 @@ bool Notepad_plus::dumpFiles(const wchar_t * outdir, const wchar_t * fileprefix)
 			somedirty = true;
 
 		const wchar_t * unitext = (docbuf->getUnicodeMode() != uni8Bit)?L"_utf8":L"";
-		wsprintf(savePath, L"%s\\%s%03d%s.dump", outdir, fileprefix, static_cast<int>(i), unitext);
+		const bool native = NoteQu::isDocumentPath(docbuf->getFullPathName()) || MainFileManager.hasNoteQuFormatting(docbuf);
+		if (swprintf_s(savePath, L"%s\\%s%03d%s%s", outdir, fileprefix, static_cast<int>(i), unitext,
+			native ? L".notequ" : L".dump") < 0) continue;
 
-		SavingStatus res = MainFileManager.saveBuffer(docbuf->getID(), savePath);
+		SavingStatus res = MainFileManager.saveBuffer(docbuf->getID(), savePath, true);
 
 		somethingsaved |= (res == SavingStatus::SaveOK);
 	}

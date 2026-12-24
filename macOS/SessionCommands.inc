@@ -24,19 +24,39 @@
     NXDocument *doc=self.current;if(!doc.path.length){NSBeep();return;}
     NSAlert *alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"Move %@ to Trash?",doc.title];alert.informativeText=@"The open document will remain available as an unsaved tab.";[alert addButtonWithTitle:@"Move to Trash"];[alert addButtonWithTitle:@"Cancel"];if([alert runModal]!=NSAlertFirstButtonReturn)return;
     NSError *error=nil;if(![self snapshot:&error]){Alert(error.localizedDescription);return;}
-    NSString *companion=[doc.path stringByAppendingString:@".notex"];
     if(![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:doc.path] resultingItemURL:nil error:&error]){Alert(error.localizedDescription);return;}
     doc.path=@"";doc.diskHash=NSData.data;doc.restoredDirty=YES;doc.monitoring=NO;
-    if(NXOwnedCompanion([NSData dataWithContentsOfFile:companion])&&![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:companion] resultingItemURL:nil error:&error])Alert([@"The document was moved to Trash, but its formatting companion could not be moved: " stringByAppendingString:error.localizedDescription]);[self tick:nil];
+    doc.upgradeApproval = nil;
+    [self tick:nil];
 }
 - (void)toggleMonitoring:(id)sender {NXDocument *doc=self.current;if(!doc.path.length||doc.dirty){Alert(@"Save this document before monitoring its file.");return;}doc.monitoring=!doc.monitoring;Send(doc.editor,SCI_SETREADONLY,doc.monitoring);}
 - (void)checkMonitoredFiles {
     for(NXDocument *doc in self.documents)if(doc.monitoring){
         NSData *disk=[NSData dataWithContentsOfFile:doc.path options:NSDataReadingMappedIfSafe error:nil];if(!disk||disk.length>16*1024*1024){doc.monitoring=NO;Send(doc.primaryEditor,SCI_SETREADONLY,0);self.status.stringValue=@"File monitoring stopped: the file is missing, unreadable, or larger than 16 MB.";continue;}
         NSData *hash=NXDigest(disk);if([hash isEqual:doc.diskHash])continue;
-        NSString *text=NXDecodeText(disk);if(!text)text=NXDecodeEncoding(disk,doc.encoding);if(!text||doc.dirty){doc.monitoring=NO;Send(doc.primaryEditor,SCI_SETREADONLY,0);self.status.stringValue=@"File monitoring stopped to preserve the document.";continue;}
-        Send(doc.primaryEditor,SCI_SETREADONLY,0);SetText(doc.primaryEditor,[text dataUsingEncoding:NSUTF8StringEncoding]);doc.diskHash=hash;NoteQu::State state;
-        if(NXReadCompanion([NSData dataWithContentsOfFile:[doc.path stringByAppendingString:@".notex"]],Text(doc.primaryEditor),state))Restore(doc.primaryEditor,state);
+        NSData *body = nil;
+        NoteQu::RichDocument note;
+        if (NXNativePath(doc.path)) {
+            if (NXDecodeDocument(disk, note, nullptr))
+                body = [NSData dataWithBytes:note.utf8.data() length:note.utf8.size()];
+        } else {
+            NSString *text = NXDecodeText(disk) ?: NXDecodeEncoding(disk, doc.encoding);
+            body = [text dataUsingEncoding:NSUTF8StringEncoding];
+            if (body) NXReadLegacyFormatting(doc.path, body, note.state);
+        }
+        if (!body || doc.dirty) {
+            doc.monitoring = NO;
+            Send(doc.primaryEditor, SCI_SETREADONLY, 0);
+            self.status.stringValue = @"File monitoring stopped to preserve the document.";
+            continue;
+        }
+        Send(doc.primaryEditor, SCI_SETREADONLY, 0);
+        SetText(doc.primaryEditor, body);
+        Restore(doc.primaryEditor, std::move(note.state));
+        Send(doc.primaryEditor, SCI_EMPTYUNDOBUFFER);
+        Send(doc.primaryEditor, SCI_SETSAVEPOINT);
+        doc.diskHash = hash;
+        doc.upgradeApproval = nil;
         Send(doc.primaryEditor,SCI_GOTOPOS,Send(doc.primaryEditor,SCI_GETLENGTH));Send(doc.primaryEditor,SCI_SETREADONLY,1);
     }
 }

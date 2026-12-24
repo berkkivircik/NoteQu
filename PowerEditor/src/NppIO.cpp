@@ -708,8 +708,9 @@ bool Notepad_plus::doSave(BufferID id, const wchar_t * filename, bool isCopy)
 	}
 
 	SavingStatus res = MainFileManager.saveBuffer(id, filename, isCopy);
+	const DWORD saveError = GetLastError();
 
-	if (!isCopy)
+	if (!isCopy && res == SavingStatus::SaveOK)
 	{
 		scnN.nmhdr.code = NPPN_FILESAVED;
 		_pluginsManager.notify(&scnN);
@@ -735,8 +736,20 @@ bool Notepad_plus::doSave(BufferID id, const wchar_t * filename, bool isCopy)
 	{
 		if (!(NppParameters::getInstance()).isEndSessionCritical()) // can we report to the user?
 		{
-			wstring errorMessage = GetLastErrorAsString(::GetLastError());
-			NppDarkMode::darkMessageBoxW(_pPublicInterface->getHSelf(), errorMessage.c_str(), L"Save failed", MB_OK | MB_ICONWARNING);
+			if (saveError == ERROR_CANCELLED) return false;
+			if (saveError == ERROR_REVISION_MISMATCH)
+				_nativeLangSpeaker.messageBox("NoteQuChanged", _pPublicInterface->getHSelf(),
+					L"This file changed outside NoteQu. Use Save As to keep your edits without overwriting it.",
+					L"Save Failed", MB_OK | MB_ICONWARNING);
+			else if (saveError == ERROR_FILE_TOO_LARGE || saveError == ERROR_INVALID_DATA || saveError == ERROR_NO_UNICODE_TRANSLATION)
+				_nativeLangSpeaker.messageBox("NoteQuSaveInvalid", _pPublicInterface->getHSelf(),
+					L"The document contains invalid text or formatting, or exceeds the NoteQu size limits. Your edits are still open.",
+					L"Save Failed", MB_OK | MB_ICONWARNING);
+			else
+			{
+				const auto errorMessage = GetLastErrorAsString(saveError);
+				NppDarkMode::darkMessageBoxW(_pPublicInterface->getHSelf(), errorMessage.c_str(), L"Save failed", MB_OK | MB_ICONWARNING);
+			}
 		}
 	}
 	else if (res == SavingStatus::SaveOpenFailed)
@@ -1155,7 +1168,7 @@ bool Notepad_plus::fileClose(BufferID id, int curView)
 	DocTabView* nonCurrentTab = (viewToClose == MAIN_VIEW) ? &_subDocTab : &_mainDocTab;
 	bool isCloned = nonCurrentTab->getIndexByBuffer(bufferID) != -1;
 
-	if ((buf->isUntitled() && buf->docLength() == 0) || isCloned)
+	if ((buf->isUntitled() && buf->docLength() == 0 && !MainFileManager.hasNoteQuFormatting(buf)) || isCloned)
 	{
 		// Do nothing
 	}
@@ -1225,7 +1238,7 @@ bool Notepad_plus::fileCloseAll(bool doDeleteBackup, bool isSnapshotMode)
 		// hash table is used for fast searching
 		uniqueBuffers.insert(id);
 
-		if (buf->isUntitled() && buf->docLength() == 0)
+		if (buf->isUntitled() && buf->docLength() == 0 && !MainFileManager.hasNoteQuFormatting(buf))
 		{
 			// Do nothing
 		}
@@ -1309,7 +1322,7 @@ bool Notepad_plus::fileCloseAll(bool doDeleteBackup, bool isSnapshotMode)
 		if (uniqueBuffers.find(id) != uniqueBuffers.end())
 			continue;
 
-		if (buf->isUntitled() && buf->docLength() == 0)
+		if (buf->isUntitled() && buf->docLength() == 0 && !MainFileManager.hasNoteQuFormatting(buf))
 		{
 			// Do nothing
 		}
@@ -1425,7 +1438,7 @@ bool Notepad_plus::fileCloseAllGiven(const std::vector<BufferViewInfo>& fileInfo
 	{
 		Buffer* buf = MainFileManager.getBufferByID(i._bufID);
 
-		if ((buf->isUntitled() && buf->docLength() == 0) || noSaveToAll || !buf->isDirty())
+		if ((buf->isUntitled() && buf->docLength() == 0 && !MainFileManager.hasNoteQuFormatting(buf)) || noSaveToAll || !buf->isDirty())
 		{
 			// Do nothing, these documents are already ready to close
 			buffersToClose.push_back(i);
@@ -1558,7 +1571,7 @@ bool Notepad_plus::fileCloseAllUnchanged()
 	{
 		BufferID id = _pDocTab->getBufferByIndex(i);
 		Buffer* buf = MainFileManager.getBufferByID(id);
-		if ((buf->isUntitled() && buf->docLength() == 0) || !buf->isDirty())
+		if ((buf->isUntitled() && buf->docLength() == 0 && !MainFileManager.hasNoteQuFormatting(buf)) || !buf->isDirty())
 		{
 			bufsToClose.push_back(BufferViewInfo(_pDocTab->getBufferByIndex(i), currentView()));
 		}
@@ -1588,7 +1601,7 @@ bool Notepad_plus::fileCloseAllButCurrent()
 		if (id == current)
 			continue;
 
-		if (buf->isUntitled() && buf->docLength() == 0)
+		if (buf->isUntitled() && buf->docLength() == 0 && !MainFileManager.hasNoteQuFormatting(buf))
 		{
 			// Do nothing
 		}
@@ -1659,7 +1672,7 @@ bool Notepad_plus::fileCloseAllButCurrent()
 		if (id == current)
 			continue;
 
-		if (buf->isUntitled() && buf->docLength() == 0)
+		if (buf->isUntitled() && buf->docLength() == 0 && !MainFileManager.hasNoteQuFormatting(buf))
 		{
 			// Do nothing
 		}
@@ -1776,7 +1789,7 @@ bool Notepad_plus::fileSave(BufferID bufferID)
 
 	Buffer * buf = MainFileManager.getBufferByID(bufferID);
 
-	if (buf->isDirty())
+	if (buf->isDirty() || buf->isUntitled())
 	{
 		if (buf->isReadOnly()) //cannot save if readonly in Notepad++ or in Windows
 		{
@@ -1791,7 +1804,11 @@ bool Notepad_plus::fileSave(BufferID bufferID)
 			return false;
 		}
 
-		if (buf->isUntitled() || (!NoteQu::isDocumentPath(buf->getFullPathName()) && MainFileManager.hasNoteQuLinks(bufferID)))
+		const bool plain = !NoteQu::isDocumentPath(buf->getFullPathName());
+		const auto decision = NoteQu::decideSave({buf->isUntitled() ? NoteQu::PathKind::Untitled :
+			plain ? NoteQu::PathKind::Plain : NoteQu::PathKind::NativeV2, NoteQu::SaveOperation::Save,
+			plain && MainFileManager.hasNoteQuFormatting(bufferID)});
+		if (decision == NoteQu::SaveDecision::NewNative || decision == NoteQu::SaveDecision::OfferNativeAs)
 		{
 			// Exporting a plain copy does not satisfy a save requested by Close or Save All.
 			return fileSaveAs(bufferID) && !buf->isDirty();
@@ -1800,7 +1817,7 @@ bool Notepad_plus::fileSave(BufferID bufferID)
 		const NppGUI & nppgui = (NppParameters::getInstance()).getNppGUI();
 		BackupFeature backup = nppgui._backup;
 
-		if (backup != bak_none && !buf->isLargeFile())
+		if (backup != bak_none && !buf->isLargeFile() && plain)
 		{
 			const wchar_t *fn = buf->getFullPathName();
 			wchar_t *name = ::PathFindFileName(fn);
@@ -1899,9 +1916,9 @@ bool Notepad_plus::fileSaveSpecific(const wstring& fileNameToSave)
     //in which case fileSave needs to be executed also
 	if (idToSave != BUFFER_INVALID)
 	{
-		fileSave(idToSave);
+		const bool saved = fileSave(idToSave);
 		checkDocState();
-		return true;
+		return saved;
 	}
 	else
 	{
@@ -1970,16 +1987,16 @@ bool Notepad_plus::fileSaveAll()
 	Buffer* curBuf = _pEditView->getCurrentBuffer();
 	if (nbDirty == 1 && curBuf->isDirty())
 	{
-		fileSave(curBuf);
+		return fileSave(curBuf);
 	}
-	else if (fileSaveAllConfirm())
+	if (fileSaveAllConfirm())
 	{
 		if (viewVisible(MAIN_VIEW))
 		{
 			for (size_t i = 0; i < _mainDocTab.nbItem(); ++i)
 			{
 				BufferID idToSave = _mainDocTab.getBufferByIndex(i);
-				fileSave(idToSave);
+				if (idToSave->isDirty() && !fileSave(idToSave)) { checkDocState(); return false; }
 			}
 		}
 
@@ -1988,12 +2005,13 @@ bool Notepad_plus::fileSaveAll()
 			for (size_t i = 0; i < _subDocTab.nbItem(); ++i)
 			{
 				BufferID idToSave = _subDocTab.getBufferByIndex(i);
-				fileSave(idToSave);
+				if (idToSave->isDirty() && !fileSave(idToSave)) { checkDocState(); return false; }
 			}
 		}
 		checkDocState();
+		return true;
 	}
-	return true;
+	return false;
 }
 
 bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
@@ -2005,8 +2023,9 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 
 	wstring origPathname = buf->getFullPathName();
 	bool wasUntitled = buf->isUntitled();
-	const bool hasLinks = MainFileManager.hasNoteQuLinks(bufferID);
-	const bool richDocument = NoteQu::isDocumentPath(origPathname.c_str()) || hasLinks;
+	const bool formatted = MainFileManager.hasNoteQuFormatting(bufferID);
+	const bool nativeSource = NoteQu::isDocumentPath(origPathname.c_str());
+	const bool richDocument = wasUntitled || nativeSource || formatted;
 
 	CustomFileDialog fDlg(_pPublicInterface->getHSelf());
 
@@ -2068,18 +2087,18 @@ bool Notepad_plus::fileSaveAs(BufferID bufferID, bool isSaveCopy)
 		if (other == BUFFER_INVALID // both (current and other) views don't contain the same file (path), "Save As" action is allowed.
 			|| other->getID() == bufferID->getID()) // or if user saves the file by using "Save As" instead of "Save" (ie. in "Save As" dialog to chooses the same file), then it's still legit.
 		{
-			const bool exportPlain = richDocument && !NoteQu::isDocumentPath(fn.c_str());
+			const bool exportPlain = (nativeSource || formatted) && !NoteQu::isDocumentPath(fn.c_str());
 			if (exportPlain)
 			{
 				if (_nativeLangSpeaker.messageBox("NoteQuExportPlain", _pPublicInterface->getHSelf(),
-					L"Save a plain-text copy without embedded links? The linked document will remain open.",
+					L"Save a plain-text copy without formatting or embedded links? The original document will remain open.",
 					L"Export Plain Text", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
 					return false;
 				isSaveCopy = true;
 			}
 			bool res = doSave(bufferID, fn.c_str(), isSaveCopy);
 			//Changing lexer after save seems to work properly
-			if (!wasUntitled && !isSaveCopy)
+			if (res && !wasUntitled && !isSaveCopy)
 			{
 				_lastRecentFileList.add(origPathname.c_str());
 			}
