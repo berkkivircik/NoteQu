@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Berk Kivircik. SPDX-License-Identifier: GPL-3.0-only
 """Native rich editing, first incompatible save and isolated preference tests."""
 import argparse
+import ctypes as c
 import hashlib
 from pathlib import Path
 import shutil
@@ -66,11 +67,48 @@ def save_as(proc, main, target):
     wait_until(lambda: target.exists() and not u.IsWindow(save), "save new native note")
 
 
+def command_routes(proc, main, editor, items):
+    reset_id = items["Background color"]
+    assert 49800 < reset_id < 49870
+    press(main, 48009)  # Shortcut Mapper
+    mapper = dialog(proc, 2608)
+    search = u.GetDlgItem(mapper, 2608)
+    grid = u.GetDlgItem(mapper, 2601)
+    for term in ("Reset Background color", "Superscript", "Paste Options"):
+        set_text(search, term)
+        rows = u.SendMessageW(grid, 0x400 + 7000 + 23, 0, 0)
+        # Superscript also matches the independent baseline reset.
+        assert rows == (2 if term == "Superscript" else 1), (term, rows)
+    press(mapper, 2)
+    wait_until(lambda: not u.IsWindow(mapper), "close shortcut mapper")
+
+    def popup(w):
+        cls = c.create_unicode_buffer(100)
+        u.GetClassNameW(w, cls, len(cls))
+        return cls.value == "#32768"
+
+    def check_popup():
+        menu_window = wait_until(lambda: modal(proc, popup), "open formatting popup")
+        menu = u.SendMessageW(menu_window, 0x01E1, 0, 0)  # MN_GETHMENU
+        assert menu and u.GetMenuState(menu, reset_id, 0) != 0xFFFFFFFF
+        u.PostMessageW(main, 0x001F, 0, 0)  # WM_CANCELMODE
+        wait_until(lambda: not u.IsWindowVisible(menu_window), "dismiss formatting popup")
+
+    toolbar = find_child(main, "NoteQuFormattingToolbar")
+    assert toolbar and u.GetDlgItem(toolbar, 17)
+    u.PostMessageW(u.GetDlgItem(toolbar, 17), 0x00F5, 0, 0)
+    check_popup()
+    u.PostMessageW(main, 0x007B, editor, -1)
+    check_popup()
+    print("PASS same reset in main menu, formatting toolbar, editor context and Shortcut Mapper")
+
+
 def edit_legacy(app, docs):
     note = docs / "old.notequ"
     original = legacy()
     note.write_bytes(original)
     with running(app, note) as (proc, main, editor, items):
+        command_routes(proc, main, editor, items)
         assert items["Superscript"] == 49800 and items["Paste Options"] == 49870
         assert items["Custom reset…"] != items["Clear all formatting"]
         u.SendMessageW(editor, SELECT, 0, 7)
