@@ -44,6 +44,20 @@ for native features and [compatibility limits](macOS/README.md#compatibility-lim
 
 ## Features
 
+### Paste with formatting on Windows and macOS
+
+Starting with NoteQu 1.7.8, the standard Paste command preserves text formatting.
+Copy text from a website, Word, or Excel. In NoteQu, press **Ctrl+V** on Windows
+or **Command+V** on macOS.
+
+When the source app provides HTML or RTF, NoteQu keeps fonts, sizes, text and
+background colors, bold, italic, underline, strikethrough, and supported web links.
+For spreadsheets, NoteQu puts tabs between cells and line breaks between rows.
+You can undo the entire paste in one step. If the clipboard contains only plain
+text, NoteQu pastes it as is.
+
+### Windows portable features
+
 The Windows portable edition includes a redesigned toolbar and the following editing features. See the [macOS guide](macOS/README.md) for native workflows and settings.
 
 - Apply fonts, sizes, bold, italic, underline, strikethrough, and colors to text ranges.
